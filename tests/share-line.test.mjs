@@ -19,8 +19,8 @@ test("nothing is offered before a shot or for a middling second shot", () => {
 });
 test("the link names the hole and drops the poster's settings", () => {
   assert.equal(
-    shareLink("https://kevinschaich.com/project/fairway-atlas/?course=pebble&hole=3&time=9.5&debug#x", "relation/1783123", 17),
-    "https://kevinschaich.com/project/fairway-atlas/?course=relation/1783123&hole=17",
+    shareLink("https://kevinschaich.com/project/fairway-atlas/?course=pebble&hole=3&time=9.5&debug#x", "relation/1783123", 16),
+    "https://kevinschaich.com/project/fairway-atlas/?course=relation/1783123&hole=16",
   );
 });
 test("the compose address carries the line, the link and the author", () => {
@@ -29,4 +29,19 @@ test("the compose address carries the line, the link and the author", () => {
   assert.equal(u.searchParams.get("text"), "A. Your turn:");
   assert.equal(u.searchParams.get("url"), "https://e.x/?course=pebble&hole=7");
   assert.equal(u.searchParams.get("via"), "kevinschaich");
+});
+
+test("a hole with its own page links there, and every such page and picture exists", async () => {
+  const { HOLE_PAGES } = await import("../src/game/hole-pages.js");
+  const { readFile, stat } = await import("node:fs/promises");
+  assert.equal(
+    shareLink("https://kevinschaich.com/project/fairway-atlas/?course=pebble&time=9.5", "relation/1783123", 17),
+    "https://kevinschaich.com/project/fairway-atlas/hole/sawgrass-17",
+  );
+  for (const p of HOLE_PAGES) {
+    const html = await readFile(new URL(`../public/hole/${p.slug}.html`, import.meta.url), "utf8");
+    assert.ok(html.includes(`"../?course=${p.course}&hole=${p.hole}"`), p.slug);
+    assert.ok(html.includes(`/hole/${p.slug}.jpg`), p.slug);
+    assert.ok((await stat(new URL(`../public/hole/${p.slug}.jpg`, import.meta.url))).size > 20000, p.slug);
+  }
 });
