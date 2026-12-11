@@ -77,3 +77,15 @@ test('the index knows which courses have holes on the map', () => {
   const none = index.courses.filter((c) => c.m === 0).length / index.courses.length;
   assert.ok(none > 0.3 && none < 0.6, 'about half the world\'s courses have no holes mapped: ' + none.toFixed(2));
 });
+test('grass blades read the ground material cache only once every level is baked', async () => {
+  // A blade keeps the reflectance it read when it was scattered. Read from a half-baked cache it is 0, and the blade
+  // stands black until the camera moves (St Andrews 2: 18% of the lower frame).
+  const grass = fs.readFileSync(new URL('../src/game/gpu/grass.js', import.meta.url), 'utf8');
+  const cache = fs.readFileSync(new URL('../src/game/gpu/matcache.js', import.meta.url), 'utf8');
+  assert.match(grass, /F\.mclip\[7\]\.x>\.5&&F\.mclip\[7\]\.y>\.5\)\{let mb=mcLean/);
+  assert.match(cache, /out\.set\(\[enabled&&ready>0\?1:0,enabled&&ready===MC_L\?1:0,0,0\],28\)/);
+});
+test('ground away from the waterline is not darkened as wet beach', () => {
+  const s = fs.readFileSync(new URL('../src/game/gpu/shaders.js', import.meta.url), 'utf8');
+  assert.ok(!s.includes('if(wb>0.){base*=mix(1.,.6,wb*(1.-seabedDrop(xz)/5.));}'), 'the darkening must fade out inland');
+});
