@@ -75,6 +75,33 @@ for (const [id] of list) {
     d.stage = "complete";
     d.detailVersion = 4;
     d.terrain = null;
+    // The sea. The map answer only holds the coastline ways that touch the course's own box, and the sea polygon is
+    // closed against a wider one (2.2 km around the centre): where the ways stop short of it there was no sea at all
+    // (34 of 44 coastal courses, Pebble Beach among them). Ask for the whole coastline of the wider box once, here.
+    {
+      const c = d.center || item.center, coastFile = path.join(cacheDir, f + ".coast.json");
+      if (c && !fs.existsSync(coastFile)) {
+        const dy = 2700 / 111320, dx = dy / Math.cos(c.lat * Math.PI / 180);
+        const sql = `SELECT osm_id, osm_type, tags, geom FROM postpass_line WHERE tags->>'natural'='coastline' AND geom && ST_MakeEnvelope(${[c.lon - dx, c.lat - dy, c.lon + dx, c.lat + dy].map((n) => n.toFixed(7)).join(",")},4326)`;
+        try {
+          const r = await fetch("https://postpass.geofabrik.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: sql }), signal: AbortSignal.timeout(40000) });
+          if (!r.ok) throw Error("HTTP " + r.status);
+          fs.writeFileSync(coastFile, JSON.stringify(await r.json()));
+          await new Promise((r2) => setTimeout(r2, 300));
+        } catch (e) { console.log("  no wider coastline for", id, String(e.message).slice(0, 80)); }
+      }
+      if (fs.existsSync(coastFile)) {
+        const lines = [];
+        for (const g of JSON.parse(fs.readFileSync(coastFile, "utf8")).features || []) {
+          const parts = g.geometry?.type === "LineString" ? [g.geometry.coordinates] : g.geometry?.type === "MultiLineString" ? g.geometry.coordinates : [];
+          parts.forEach((coords, i) => {
+            const closed = coords.length > 3 && coords[0][0] === coords.at(-1)[0] && coords[0][1] === coords.at(-1)[1];
+            lines.push({ id: "way/" + g.properties.osm_id + (i ? ":" + i : ""), kind: "coastline", coords, holes: [], closed, source: "OpenStreetMap", evidence: "observed", tags: { natural: "coastline" } });
+          });
+        }
+        if (lines.length) d.features = d.features.filter((x) => x.kind !== "coastline").concat(lines);
+      }
+    }
     d.features.push(...coastalWater(d.features, d.center || item.center));
     d.packed = true;
     // Tree cover (ESA WorldCover 2021, CC BY 4.0) for the same box the game would read; kept beside the map answers.

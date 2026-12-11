@@ -116,3 +116,16 @@ test('ground away from the waterline is not darkened as wet beach', () => {
     assert.ok(!w.warnings.some((x) => /green/.test(x) && /not on the map|stops/.test(x)));
   });
 }
+{
+  const { coastalWater } = await import('../src/game/coast.js');
+  const coast = { id: 'way/5', kind: 'coastline', closed: false, coords: [[0.03, 0.001], [-0.03, 0.001]] };   // heading west: land to the south
+  const green = (lat) => ({ id: 'way/6', kind: 'green', closed: true, coords: [[0, lat], [0.0001, lat], [0.0001, lat + 0.0001], [0, lat]] });
+  test('the inferred sea is kept when the course is on the land side of the coastline', () => {
+    const sea = coastalWater([coast, green(-0.002)], { lat: 0, lon: 0 });
+    assert.equal(sea.length, 1);
+    assert.ok(Math.max(...sea[0].coords.map((p) => p[1])) > 0.01, 'the sea lies north of the line');
+  });
+  test('an inferred sea that would cover a green is dropped', () => {
+    assert.equal(coastalWater([coast, green(0.003)], { lat: 0, lon: 0 }).length, 0);
+  });
+}

@@ -12,7 +12,12 @@ export function coastalWater(features,center){
  function clip(a,b){let lo=0,hi=1;const dx=b[0]-a[0],dz=b[1]-a[1];for(const[p,q]of[[-dx,a[0]-x0],[dx,x1-a[0]],[-dz,a[1]-z0],[dz,z1-a[1]]]){if(Math.abs(p)<1e-14){if(q<0)return null}else{const t=q/p;if(p<0)lo=Math.max(lo,t);else hi=Math.min(hi,t);if(lo>hi)return null}}return [[a[0]+lo*dx,a[1]+lo*dz],[a[0]+hi*dx,a[1]+hi*dz]]}
  function boundaryT(p){const eps=1e-8;if(Math.abs(p[1]-z0)<eps)return p[0]-x0;if(Math.abs(p[0]-x1)<eps)return w+p[1]-z0;if(Math.abs(p[1]-z1)<eps)return w+h+x1-p[0];if(Math.abs(p[0]-x0)<eps)return 2*w+h+z1-p[1];return null}
  const parts=[];for(const line of lines){let part=[];for(let i=1;i<line.length;i++){const c=clip(line[i-1],line[i]);if(!c){if(part.length>1)parts.push(part);part=[];continue}if(part.length&&!same(part.at(-1),c[0])){if(part.length>1)parts.push(part);part=[]}if(!part.length)part.push(c[0]);part.push(c[1])}if(part.length>1)parts.push(part)}
- const out=[];for(const part of parts){const start=boundaryT(part[0]),end=boundaryT(part.at(-1));if(start===null||end===null||same(part[0],part.at(-1)))continue;const length=(start-end+perimeter)%perimeter,tail=cornerT.map((t,i)=>({delta:(t-end+perimeter)%perimeter,p:corners[i]})).filter(c=>c.delta>1e-10&&c.delta<length-1e-10).sort((a,b)=>a.delta-b.delta);const ring=[...part,...tail.map(c=>c.p),part[0]];out.push({id:'coast-water-'+out.length,kind:'water',closed:true,coords:ring.map(p=>[p[0],-p[1]]),source:'OpenStreetMap coastline direction',evidence:'inferred',tags:{natural:'water',water:'ocean'}})}return out;
+ const out=[];for(const part of parts){const start=boundaryT(part[0]),end=boundaryT(part.at(-1));if(start===null||end===null||same(part[0],part.at(-1)))continue;const length=(start-end+perimeter)%perimeter,tail=cornerT.map((t,i)=>({delta:(t-end+perimeter)%perimeter,p:corners[i]})).filter(c=>c.delta>1e-10&&c.delta<length-1e-10).sort((a,b)=>a.delta-b.delta);const ring=[...part,...tail.map(c=>c.p),part[0]];out.push({id:'coast-water-'+out.length,kind:'water',closed:true,coords:ring.map(p=>[p[0],-p[1]]),source:'OpenStreetMap coastline direction',evidence:'inferred',tags:{natural:'water',water:'ocean'}})}
+ // An inferred sea that would cover a tee or a green is wrong (a coastline fragment closed the wrong way round): better no
+ // sea than a course under water.
+ const inRing=(p,r)=>{let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i],b=r[j];if(((a[1]>p[1])!==(b[1]>p[1]))&&(p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0]))c=!c}return c};
+ const marks=features.filter(f=>(f.kind==='green'||f.kind==='tee')&&f.coords?.length).map(f=>f.coords[0]);
+ return out.filter(w=>!marks.some(p=>inRing(p,w.coords)));
 }
 
 // Coastline data often stops short of the loaded terrain square (snapshot or
