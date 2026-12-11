@@ -84,7 +84,11 @@ fn dispAt(xz:vec2f,d:f32)->vec4f{let a=textureSampleLevel(d0,linSamp,xz/OPB[0].x
   if(out){o.pos=vec4f(0.,0.,-2.,1.);return o;}}let corner=array<vec2u,6>(vec2u(0,0),vec2u(1,0),vec2u(0,1),vec2u(0,1),vec2u(1,0),vec2u(1,1))[c];
  let seg=qs0+corner.x;let ring=qr0+corner.y;let r=ringR(f32(ring));let an=f32(seg)/f32(SEGS)*6.2831853;
  let cam=floor(F.camPos.xz/2.)*2.;let xz=cam+vec2f(cos(an),sin(an))*r;
- let d=distance(xz,F.camPos.xz);let lnd=landAt(xz);let calm=1.-F.skyZenith.x*.94;let D=dispAt(xz,d)*vec4f(vec3f(1.-lnd*.8)*calm,1.);   /* pond: ripples, not swell */let sf=surf(xz,OPB[0].w);
+ let d=distance(xz,F.camPos.xz);let lnd=landAt(xz);let calm=1.-F.skyZenith.x*.94;let D=dispAt(xz,d)*vec4f(vec3f(1.-lnd*.8)*calm,1.);   /* pond: ripples, not swell */var sf=surf(xz,OPB[0].w);
+ // A breaker is 11 m from crest to crest with a near-vertical face: the mesh can only carry that shape where its quads are
+ // small. Farther out (quads over ~2 m) the displaced breaker turned into a row of saw teeth along the shore, so the
+ // geometry fades there and the painted foam bands carry the surf.
+ {let quad=max(r*6.2831853/f32(SEGS),ringR(f32(ring)+1.)-r);let k=.25*(1.-smoothstep(1.2,3.,quad));sf.h*=k;sf.push*=k;}   /* and close up it is a low swell: at full height the face still broke into shards */
  let p=vec3f(xz.x+D.x+sf.push.x,F.box.w+D.y+sf.h,xz.y+D.z+sf.push.y);o.pos=F.viewProj*vec4f(p,1.);o.wp=p;o.base=xz;o.h=D.y;return o;}
 // ---- surf: shoaling breakers driven by distance to shore (baked land fraction in reliefMap.b)
 fn landAt(xz:vec2f)->f32{let u=boxUV(xz);if(any(u<vec2f(0.))||any(u>vec2f(1.))){return 0.;}return textureSampleLevel(reliefMap,linSamp,u,0.).b;}
@@ -165,7 +169,8 @@ fn ggx(nh:f32,a:f32)->f32{let a2=a*a;let d=nh*nh*(a2-1.)+1.;return a2/(PI*d*d);}
  let sss=vec3f(.02,.14,.12)*F.sunColor.rgb*pow(max(dot(vd,-s)*.5+.5,0.),4.)*max(v.h*.4+.35,0.)*sh;
  let shallow=vec3f(.05,.16,.14)*(amb*.6+F.sunColor.rgb*max(s.y,0.)*.5*sh);
  let turq=vec3f(.06,.26,.24)*(amb*.55+F.sunColor.rgb*max(s.y,0.)*.6*sh);
- var body=mix(deep+sss,mix(shallow,turq,.6),smoothstep(.15,.9,land));
+ // a pond's margin is shallow water over mud, not a lagoon: a narrow, muted band (the sea keeps its turquoise shallows)
+ var body=mix(deep+sss,mix(shallow,turq,.6-.45*pond),smoothstep(mix(.15,.6,pond),mix(.9,1.,pond),land)*mix(1.,.6,pond));
  // sun glint: GGX with roughness from distance (sub-pixel waves) so the glitter path stays alive to the horizon
  let hv=normalize(vd+s);let rough=mix(.05,.2,smoothstep(50.,3000.,d));
  let spec=ggx(max(dot(n,hv),0.),rough)*fres/(4.*max(ndv,.05)*max(dot(n,s),.05))*max(dot(n,s),0.);
