@@ -45,7 +45,7 @@ fn groundAlbedoStatic(xz:vec2f,sm:vec4f,fpm:f32)->vec3f{let uv=boxUV(xz);var bas
  // wet beach: land right at the waterline is darker and glossier-looking. reliefMap.b is the fraction of land around the
  // point: it is 1 on all ground more than a couple of metres from water, so the darkening must fade out as it reaches 1
  // (it used to grow with it, which darkened every fairway, tee and green on the course by 40%).
- {let wet=1.-smoothstep(.9,1.,textureSampleLevel(reliefMap,linSamp,boxUV(xz),0.).b);if(wet>0.){base*=mix(1.,.6,wet*(1.-seabedDrop(xz)/5.));}}   // seabedDrop reads 16 height texels: only near the shore
+ {let wet=1.-smoothstep(.9,1.,textureSampleLevel(reliefMap,linSamp,boxUV(xz),0.).b);if(wet>0.){base*=mix(1.,.6,wet*(1.-seabedMask(xz))*(1.-.7*F.skyZenith.x));}   /* a pond's grass bank is not a beach: a light touch there */}   // seabedDrop reads 16 height texels: only near the shore
  // static grain (value noise, 2.4-430 m): multiplicative, so it is baked with the rest of the static stack
  {var gl=0.;if(fpm<0.){gl=log2(max(length(gDX)+length(gDY),1e-6)*.5*1024.*.41);}else{gl=log2(max(fpm,1e-6)*1024.*.41);}
   let n1=tn(xz*.0023);let n2=tn(xz*.037);let n3=tnd(xz*.41,clamp(gl,0.,9.));base*=1.+(n1.r-.5)*.16+(n2.g-.5)*.07+(n3.a-.5)*.06;}
@@ -252,13 +252,19 @@ var<private> swHue:f32=.5;
 // ground detail -> lighting -> haze), each its own GPU pass so every effect's cost is its own GPU timestamp.
 struct GB{alb:vec3f,n:vec3f,wat:f32,gEdge:f32,prelit:bool,pc:vec3f,gain:f32,msh:f32,nat:f32}   // nat: native-cover weight (-1 = not known: looked up); msh: sun shadow cast by the sward's own tussocks (0 = none; zero-initialised)
 fn deepWater()->vec3f{return vec3f(.012,.03,.06)*(ambientSky(vec3f(0.,1.,0.))*.5+F.sunColor.rgb*.08);}
+// Ground under mapped water. Under the sea or a pond's sheet it is the flat deep-water colour (the sheet covers it). A creek
+// stretch that stands above the course's one water sheet (or a pond that lies below it) has no sheet over it: there the ground itself is the water, a
+// shallow stream under the open sky.
+fn bedWater(y:f32)->vec3f{let deep=deepWater();if(F.skyZenith.x<.5){return deep;}
+ let amb=ambientSky(vec3f(0.,1.,0.));let stream=vec3f(.045,.11,.12)*(amb*.8+F.sunColor.rgb*max(F.sunDir.y,0.)*.3)+amb*.035;
+ return mix(deep,stream,max(smoothstep(F.box.w+.05,F.box.w+.5,y),1.-smoothstep(F.box.w-.75,F.box.w-.6,y)));}   /* and mapped water lying well below the sheet has none either */
 // base: albedo stack (baked material cache or exact), rough terms, native cover, water, macro normal noise.
 // terr: CDLOD terrain pixel; strip: bunker-sand strip pixel; gao: ground AO map (1,0 when AO is off)
 fn groundBase(wp:vec3f,nIn:vec3f,terr:bool,strip:bool,gao:vec2f)->GB{var g:GB;g.nat=-1.;g.n=nIn;g.prelit=false;g.pc=vec3f(0.);g.gEdge=0.;g.alb=vec3f(0.);
  var mc:MCS;mc.ok=false;mc.a=vec4f(0.);mc.b=vec4f(0.);if(terr&&F.mclip[7].x>.5){mc=matCache(wp.xz,distance(wp,F.camPos.xyz)*F.res.w*1.15);}   // CDLOD terrain: baked material (runtime virtual texture)
  var wq=wp;if(strip){if(wp.y<F.box.w+3.){wq.y=select(groundH(wp.xz),terrainH(wp.xz)*F.clip[7].w,F.clip[0].w>.5);}else{wq.y=wp.y+1.;}}   /* the height term only matters within .6 m of sea level: skip the 20-tap turf height above it */g.wat=isWater(wq);   // bunker sand sits below the turf: judge 'at sea level' by the turf height
  // fully submerged ground ends as flat deep-water colour whatever its material (exactly what the full path gives, wat = 1)
- if(g.wat>=1.&&!strip&&i32(F.skyHorizon.z+.5)==0){g.prelit=true;g.pc=deepWater();return g;}
+ if(g.wat>=1.&&!strip&&i32(F.skyHorizon.z+.5)==0){g.prelit=true;g.pc=bedWater(wq.y);return g;}
  var gEdge=surfMask(wp.xz).g;if(strip){gEdge=max(gEdge,.52);}else if(bunkerNew(wp.xz)){gEdge=min(gEdge,.3);}g.gEdge=gEdge;   // new bunkers: any turf fragment left is pure turf, right up to the edge
  if(mc.ok){g.gain=mc.b.w*2.;}else{g.gain=-1.;}
  var alb:vec3f;if(mc.ok){alb=groundAlbedoView(mc.a.rgb*mc.a.rgb,wp,surfMask(wp.xz),kindAt(wp.xz));}else{alb=groundAlbedo(wp);}
@@ -351,7 +357,7 @@ fn groundLight(wp:vec3f,g:GB,strip:bool,vis:f32,ao:f32,gain:f32)->vec3f{
  let smk2=surfMask(wp.xz);let sand=select(smoothstep(.45,.55,smk2.g),1.,strip)*(1.-g.wat);let mown=smoothstep(.38,.62,smk2.r)*(1.-sand);
  S.alb*=gain;   // measured per-surface reflectance (albedo); 1 on the sand strip
  S.rough=mix(mix(.78,.6,mown),.93,sand);S.f0=mix(.035,.04,sand);S.canopy=(1.-sand)*(1.-g.wat);S.trans=mix(.12,.06,mown)*(1.-sand);
- var c=shade(S);   /* green-reading grid: draped overlay mesh (putt-grid.js), no longer shaded into the ground */if(g.wat>.9){return mix(c,deepWater(),smoothstep(.9,1.,g.wat));}return c;}   // deepWater() evaluates the sky ambient: only where it shows
+ var c=shade(S);   /* green-reading grid: draped overlay mesh (putt-grid.js), no longer shaded into the ground */if(g.wat>.9){return mix(c,bedWater(wp.y),smoothstep(.9,1.,g.wat));}return c;}   // deepWater() evaluates the sky ambient: only where it shows
 
 
 // ---- hero-object shading (clubs, ball, flagstick, tee markers): metals take their colour into the specular, clear-coated
@@ -414,7 +420,7 @@ fn cupShade(wp:vec3f)->vec3f{let c=M.e1.xyz;let R=M.e1.w;let D=M.e2.x;let rd=nor
  if(metal){col+=envRefl(reflect(rd,n),.1)*.6*sky;}
  return col;}
 @fragment fn fs(v:VO,@builtin(front_facing) ff:bool)->@location(0) vec4f{
- if(SEA){return vec4f(fogApplyLite(deepWater(),v.wp),1.);}
+ if(SEA){return vec4f(fogApplyLite(bedWater(v.wp.y),v.wp),1.);}
  let dWx=dpdx(v.wp.xz);let dWy=dpdy(v.wp.xz);gDX=dWx;gDY=dWy;   // footprint for the baked turf detail (taken here, in uniform control flow)
  var alb=M.color.rgb;var a=M.color.a;
  if(M.params.x>.5&&abs(M.pad.z-1.)>.5){let t=textureSample(mapTex,linSamp,v.uv);alb*=t.rgb;a*=t.a;}
@@ -504,7 +510,7 @@ fn gUnpack(fc:vec2f)->GB{let a=textureLoad(gb0,vec2i(fc),0);let b=textureLoad(gb
 // material G-buffer: base material of every terrain / sand-strip pixel, depth-equal over the prepass (one shade per pixel)
 @fragment fn fsG(v:VO)->GOut3{let dWx=dpdx(v.wp.xz);let dWy=dpdy(v.wp.xz);gDX=dWx;gDY=dWy;
  let strip=v.col.a<-2.5;let terr=v.col.a<-1.1&&v.col.a>-1.4;
- if(SEA){var g:GB;g.prelit=true;g.pc=fogApplyLite(deepWater(),v.wp);g.alb=vec3f(0.);g.n=vec3f(0.,1.,0.);g.wat=1.;g.gEdge=0.;let o=gPack(g,0.);return GOut3(o.a,o.b,vec4f(0.));}
+ if(SEA){var g:GB;g.prelit=true;g.pc=fogApplyLite(bedWater(v.wp.y),v.wp);g.alb=vec3f(0.);g.n=vec3f(0.,1.,0.);g.wat=1.;g.gEdge=0.;let o=gPack(g,0.);return GOut3(o.a,o.b,vec4f(0.));}
  var n=normalize(v.n);if(terr){n=terrainN(v.wp.xz,distance(v.wp,F.camPos.xyz)*F.res.w*1.15);}
  var g=groundBase(v.wp,n,terr,strip,vec2f(1.,0.));   // the AO map's rough-dryness tint is applied in the lighting pass
  if(g.prelit){g.pc=fogApply(g.pc,v.wp);}
@@ -517,7 +523,7 @@ fn terrMat(wp:vec3f)->GB{let cd=distance(wp,F.camPos.xyz);let fp=cd*F.res.w*1.15
  let mc=mcLean(wp.xz,fp,dc);let sm=mc.m;smKey=wp.xz;smVal=sm;
  var g:GB;g.prelit=false;g.pc=vec3f(0.);g.n=terrainNLean(wp.xz,fp,dc);g.gain=mc.b.w*2.;g.alb=vec3f(0.);g.gEdge=0.;g.nat=mc.a.a*(1.-smoothstep(.3,.6,sm.r));
  g.wat=max(smoothstep(.35,.65,sm.b),(1.-F.skyZenith.x)*(1.-smoothstep(F.box.w+.15,F.box.w+.6,wp.y)));
- if(g.wat>=1.){g.prelit=true;g.pc=deepWater();return g;}
+ if(g.wat>=1.){g.prelit=true;g.pc=bedWater(wp.y);return g;}
  var gEdge=sm.g;if(bunkerNew(wp.xz)){gEdge=min(gEdge,.3);}g.gEdge=gEdge;
  var alb=groundAlbedoView(mc.a.rgb*mc.a.rgb,wp,sm,select(0.,kindAt(wp.xz),distance(wp.xz,F.camPos.xz)<40.));
  let roughK=(1.-smoothstep(.3,.6,sm.r))*(1.-smoothstep(.46,.5,gEdge));

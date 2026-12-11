@@ -116,7 +116,7 @@ fn surfF(xz:vec2f,t:f32,land:f32)->Surf{var o:Surf;o.h=0.;o.push=vec2f(0);o.cres
 fn tnF(uv:vec2f,fq:f32,fpm:f32)->vec4f{return tnd(uv,max(log2(fpm*fq*512.),0.));}
 fn ggx(nh:f32,a:f32)->f32{let a2=a*a;let d=nh*nh*(a2-1.)+1.;return a2/(PI*d*d);}
 @fragment fn fs(v:VO)->@location(0) vec4f{
- let xz=v.base;let dry=F.skyZenith.x>.5&&surfMask(xz).b<.3;   /* a pond is drawn only over mapped water: lower ground elsewhere on the course stays dry (discarded at the end: texture taps need uniform control flow) */let d=distance(v.wp,F.camPos.xyz);
+ let xz=v.base;let dry=F.skyZenith.x>.5&&(surfMask(xz).b<.3||groundH0(xz)<F.box.w-.6);   /* nor over mapped water whose ground lies well below the sheet (another pond, lower down the course): the sheet would hang in the air there */   /* a pond is drawn only over mapped water: lower ground elsewhere on the course stays dry (discarded at the end: texture taps need uniform control flow) */let d=distance(v.wp,F.camPos.xyz);
  let f0=1.-smoothstep(2500.,9000.,d);let f1=1.-smoothstep(250.,900.,d);
  let a=textureSample(s0,linSamp,xz/OPB[0].x);let b=textureSample(s1,linSamp,xz/OPB[0].y);
  let da=textureSample(d0,linSamp,xz/OPB[0].x);let db=textureSample(d1,linSamp,xz/OPB[0].y);

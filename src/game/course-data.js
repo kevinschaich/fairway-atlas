@@ -40,7 +40,10 @@ export function parseRouting(item,data){const facility=data.elements.find(x=>x.i
   const courses=findRoutings(raw,[item.prefer,item.name].filter(Boolean).join(' ')),big=courses.filter(c=>c.holes.length>=9);
   if(courses.length){const pick=courses[0],label=pick.name||pick.holes.length+'-hole course, '+pick.yards.toLocaleString('en-US')+' yd';raw=pick.holes;
    const others=courses.slice(1).filter((c,i,all)=>c.holes.length>=3&&(!c.name||all.findIndex(o=>o.name===c.name)===i)),missing=pick.complete?'':' Not every hole of it is mapped: '+pick.holes.map(h=>h.tags.ref).join(', ')+'.';
-   if(big.length>1||!pick.name)routingName=item.name+' · '+label;
+   // The title: the pin's own name when a pin led here ("Bethpage Black"); the club alone when the course's name is already
+   // in it ("Augusta National" in "Augusta National Golf Club") or the course has no name; otherwise "club · course".
+   const words=t=>normalize(t).split(' ').filter(Boolean),inClub=pick.name&&words(pick.name).every(w=>words(item.name||'').includes(w));
+   if(item.prefer)routingName=item.prefer;else if(pick.name&&!inClub&&big.length>1)routingName=item.name+' · '+pick.name;
    routingNote='Using '+(pick.name?'the mapped course "'+pick.name+'"':big.length>1?'the longest complete mapped routing':'the mapped routing')+' ('+pick.holes.length+' holes).'+missing+(others.length?' Also mapped inside this boundary: '+others.map(c=>(c.name||'unnamed course')+' ('+c.holes.length+' holes)').join(', ')+'.':'')}
  }
  const refs=raw.map(x=>x.tags.ref);if(new Set(refs).size!==refs.length||refs.some(r=>!/^\d+$/.test(r||'')))throw Error('AMBIGUOUS_ROUTING: duplicate or unsupported hole numbers ('+[...new Set(refs)].slice(0,12).join(', ')+'). Select a specific course boundary.');

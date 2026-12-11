@@ -11,9 +11,11 @@ export function waterLevel(world,box){
   if(s>score&&!beside){score=s;best=profile.level;pond=points;}
   // All inland water is drawn as one plane, so the water beside the hole being played sets its height. A pond is level: its own
   // shore gives it. A creek falls along its length: take the low end of its shore within 60 m of the tee-to-pin line, so the
-  // sheet never stands above a bank the player can see (the higher bank shows as a bank).
+  // sheet never stands above a bank the player can see: its very lowest stretch (the 2nd percentile, so one bad elevation
+  // sample cannot set it). At the 10th percentile the sheet hung up to 3 m in the air over the creek's lower end, with the
+  // dark bed in view beneath it (Augusta 13 tee). Stretches above the sheet are drawn as a stream on the ground.
   const near=shoreBeside(world.route,points);if(near&&(!beside||near.gap<beside.gap)){beside=near;pond=near.points;
-   if(profile.river){const h=near.points.map(p=>world.elevation(...p)).filter(Number.isFinite).sort((a,b)=>a-b);best=h.length?h[Math.floor((h.length-1)*.1)]+.05:profile.level;}else best=profile.level;}}
+   if(profile.river){const h=near.points.map(p=>world.elevation(...p)).filter(Number.isFinite).sort((a,b)=>a-b);best=h.length?h[Math.floor((h.length-1)*.02)]+.05:profile.level;}else best=profile.level;}}
  if(best===null)return undefined;const below=Math.min(best,playableFloor(world,pond)-.35);return beside?below:Math.max(best-2,below);   // without a hole beside it the extent can span the course: lower by 2 m at most
 }
 function shoreBeside(route,points){if(!route||route.length<2)return null;let gap=Infinity;

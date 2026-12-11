@@ -45,7 +45,7 @@ let state = {
   time: { hour: 15.5, min: 6, max: 18, title: "", label: "" },
   shotPanel: { open: false, label: "", metrics: [], note: "", canSave: false, updateReady: false },
   lm: { light: "red", status: "", meta: "", label: "Connect", supported: false, showAll: false, last: "" },
-  impact: { open: true, club: "", source: "", sourceKind: "", svg: "", caption: "", rows: [] },
+  impact: { open: false, club: "", source: "", sourceKind: "", svg: "", caption: "", rows: [] },
   freeHelp: false,
   launchInput: null,
 };

@@ -51,7 +51,7 @@ export class MatCache{
    {binding:1,visibility:4,storageTexture:{access:'write-only',format:'rgba8unorm',viewDimension:'2d-array'}},{binding:2,visibility:4,storageTexture:{access:'write-only',format:'rgba8unorm',viewDimension:'2d-array'}}]});
   this.pipe=d.createComputePipeline({layout:d.createPipelineLayout({bindGroupLayouts:[frameLayout,this.L]}),compute:{module:mod(MC_GEN),entryPoint:'main'}});
   this.BG=d.createBindGroup({layout:this.L,entries:[{binding:0,resource:{buffer:this.regBuf,size:48}},{binding:1,resource:this.aTex.createView({dimension:'2d-array'})},{binding:2,resource:this.bTex.createView({dimension:'2d-array'})}]});}
- // windows for this camera; out = 32 floats for F.mclip ([l] = origin xy, texel, ready; [7].x = enabled)
+ // windows for this camera; out = 32 floats for F.mclip ([l] = origin xy, texel, ready; [7].x = enabled, [7].y = all levels ready)
  plan(cam,key,out,enabled=true){this.regions=[];
   if(key!==this.key){this.key=key;for(const w of this.win){w.valid=false;w.ready=false;}this.pending=[];}
   for(let l=0;l<MC_L;l++){const t=MC_T0*2**l,w=this.win[l];const nx=Math.round((cam.x/t-MC_N/2)/MC_SNAP)*MC_SNAP,nz=Math.round((cam.z/t-MC_N/2)/MC_SNAP)*MC_SNAP;
@@ -65,7 +65,7 @@ export class MatCache{
   this.pending.sort((a,b)=>b.l-a.l);let budget=BUDGET;
   while(this.pending.length&&budget>=MC_N*MC_N){const p=this.pending.shift();this.regions.push([p.l,p.x,p.z,MC_N,MC_N,p.x,p.z]);this.win[p.l].ready=true;budget-=MC_N*MC_N;}
   let ready=0;for(let l=0;l<MC_L;l++){const w=this.win[l];out.set([w.x,w.z,MC_T0*2**l,w.ready?1:0],l*4);if(w.ready)ready++;}
-  out.set([enabled&&ready>0?1:0,0,0,0],28);this.stats.ready=ready;return this.regions.length;}
+  out.set([enabled&&ready>0?1:0,enabled&&ready===MC_L?1:0,0,0],28);   /* [7].y: every level baked (for readers that keep what they read, see grass.js) */this.stats.ready=ready;return this.regions.length;}
  encode(enc,frameBG){if(!this.regions.length||!this.pipe){this.stats.texels=0;return;}const R=this.regions.slice(0,64),d=this.dev,data=new ArrayBuffer(R.length*256);let texels=0;
   R.forEach(([l,x0,z0,w,h,wx,wz],i)=>{const b=i*256;new Int32Array(data,b,8).set([x0,z0,w,h,wx,wz,l,0]);new Float32Array(data,b+32,4).set([MC_T0*2**l,0,0,0]);texels+=w*h;});
   d.queue.writeBuffer(this.regBuf,0,data);

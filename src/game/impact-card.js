@@ -77,9 +77,11 @@ function hosel(type, { w, h }, heel) {
 }
 
 export function installImpactCard() {
-  let open = true;
+  // Closed until the player opens it: with it open the right-hand column is taller than a laptop screen and the frame-rate
+  // card sat on top of it; without a launch monitor it only says "centred strike assumed".
+  let open = false;
   try {
-    open = localStorage.getItem("fairway-impact-card") !== "closed";
+    open = localStorage.getItem("fairway-impact-card") === "open";
   } catch {}
   const card = (p) => hud.set((h) => ({ impact: { ...h.impact, ...p } }));
   card({ open });
