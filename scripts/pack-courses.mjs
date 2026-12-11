@@ -18,7 +18,7 @@ globalThis.document = { dispatchEvent() {}, baseURI: "http://x/" };
 globalThis.CustomEvent = class {};
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { parseRouting, joinRings } = await import("../src/game/course-data.js");
-const { normalizeOSM, facilityBounds } = await import("../src/game/data-sources.js");
+const { normalizeOSM, facilityBounds, editingQuarters } = await import("../src/game/data-sources.js");
 const { coastalWater } = await import("../src/game/coast.js");
 const { canopyBounds, readCanopy, packCanopy, canopyToken } = await import("../src/game/canopy-data.js");
 let token = null; // one access token for the whole run (the token service limits how often it is asked)
@@ -58,7 +58,16 @@ for (const [id] of list) {
     const boundary = normalizeOSM(await get(`https://api.openstreetmap.org/api/0.6/${id}/full.json`, path.join(cacheDir, f + ".boundary.json")));
     if (!joinRings(boundary.elements.find((e) => e.type === type && e.id === +num) || {}).length) throw Error("no closed outline");
     const bbox = facilityBounds(boundary, item);
-    const data = normalizeOSM(await get(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox.map((n) => n.toFixed(7)).join(",")}`, path.join(cacheDir, f + ".map.json")));
+    const mapFile = path.join(cacheDir, f + ".map.json");
+    const whole = await get(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox.map((n) => n.toFixed(7)).join(",")}`, mapFile).catch(async (e) => {
+      if (!/^HTTP 400/.test(e.message)) throw e;
+      // more than 50,000 nodes in the box: in quarters, as the game does
+      const slow = async (url, o) => { await sleep(2500); return fetch(url, { ...o, headers: { "User-Agent": "fairway-atlas-pack/1" } }); };
+      const raw = await editingQuarters("https://api.openstreetmap.org/api/0.6", bbox, slow, {});
+      fs.writeFileSync(mapFile, JSON.stringify(raw));
+      return raw;
+    });
+    const data = normalizeOSM(whole);
     // exactly what the game does with a complete answer (app.js loadCourse, live path)
     const els = new Map(data.elements.map((e) => [e.type + "/" + e.id, e]));
     for (const e of boundary.elements) els.set(e.type + "/" + e.id, e);
@@ -81,6 +90,13 @@ for (const [id] of list) {
     bytes += out.length; packed.push(id);
     console.log("packed", id, c.name, d.holes.length, "holes", d.features.length, "features", (out.length / 1024).toFixed(0), "KB");
   } catch (e) { console.log("SKIP  ", id, byId.get(id)?.name, String(e.message).slice(0, 160)); }
+}
+// The two courses that ship as plain files (the default course among them) get their tree cover the same way.
+for (const name of ["pebble", "raccoon"]) {
+  const file = path.join(root, "public/data", name + ".json"), d = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (d.canopy || (only && !only.includes(name))) continue;
+  try { token ??= await canopyToken(); d.canopy = packCanopy(await readCanopy(canopyBounds(d.boundary), GeoTIFF, token)); fs.writeFileSync(file, JSON.stringify(d)); console.log("tree cover added to", name + ".json"); }
+  catch (e) { console.log("no tree cover for", name, String(e.message).slice(0, 100)); }
 }
 fs.writeFileSync(path.join(root, "src/game/packed-courses.js"),
   'import { unpackCanopy } from "./canopy-data.js";\n' +

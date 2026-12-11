@@ -14,7 +14,7 @@ import { windRelative } from "./physics-conditions.js";
 import { installTouchControls } from "./touch-controls.js";
 import { exportUnreal, saveExport } from "./unreal-export.js";
 import { withEstimatedPar } from "./par-estimate.js";
-import { fetchCanopy } from "./canopy-data.js";
+import { fetchCanopy, unpackCanopy } from "./canopy-data.js";
 import { readShareState, updateShareURL } from "./share-state.js";
 import { installSceneSettings } from "./scene-settings.js";
 import { installPerfPanel } from "./perf-panel.js";
@@ -768,6 +768,7 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false, prefer =
         const res = await fetch("./data/" + id + ".json", { signal });
         if (!res.ok) throw Error("Course snapshot is unavailable.");
         d = await res.json();
+        if (d.canopy) d.canopy = unpackCanopy(d.canopy);
         d.stage = "complete";
       }
     }
