@@ -27,6 +27,7 @@ import {FLORA,IMPOSTOR_WGSL} from './flora-shader.js';
 import {bakeFoliageAtlas,ATLAS_PX} from './foliage-atlas.js';
 
 const KIND={rough:1,fairway:2,green:3,tee:4,bunker:5,water:6,wood:7,scrub:8,bare_rock:9,sand:10};
+import {aerialCovers,aerialBlank} from '../aerial.js';
 // effects whose shading runs inside the terrain pass, as their kill bits (renderer.applyGpuEffects); the timing probe
 // measures each one by drawing the terrain once without it
 export const GpuProbeBits={surfaceDetail:(1<<6)|(1<<7)|(1<<8)|(1<<10),ao:(1<<1)|(1<<9),shadows:(1<<0)|(1<<2),terrainShadows:1<<3,clouds:1<<4,atmosphere:1<<5};
@@ -380,10 +381,14 @@ export class GpuBackend{
      for(const q of f.points){need=Math.max(need,(Math.abs(q[0]-cx)+.5)/(.5-.08),(Math.abs(q[1]-cz)+.5)/(.5-.08));}}
     if(need<=size+1e-3)break;size=Math.min(640,need+2);}}
   this.maskBox=[cx-size/2,cz-size/2,size];this.maskDetail=up(this.maskData({x:cx-size/2,z:cz-size/2,size},BUDGET.maskDetail,true),BUDGET.maskDetail,this.maskDetail);this.frameBG=null;}
+ // The aerial photo is the US survey (NAIP). Anywhere else the server answers with a black picture, which used to be blended
+ // into the ground as if it were a photo and left every fairway, tee and green outside the US nearly black.
  async loadSatellite(){const o=this.o,w=o.world,box=o.terrainBox,key=this.worldKey;this.satReady=0;
   try{const N=4000,sw=w.toGeo({x:box.x,z:box.z+box.size}),ne=w.toGeo({x:box.x+box.size,z:box.z});
+   if(!aerialCovers((sw[1]+ne[1])/2,(sw[0]+ne[0])/2))return;
    const url='https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage?'+new URLSearchParams({bbox:[...sw,...ne].join(','),bboxSR:'4326',imageSR:'4326',size:`${N},${N}`,format:'jpg',f:'image',adjustAspectRatio:'false'});
    const res=await fetch(url,{mode:'cors',credentials:'omit'});if(!res.ok)throw Error('NAIP '+res.status);const bmp=await createImageBitmap(await res.blob());if(key!==this.worldKey)return;
+   {const c=new OffscreenCanvas(64,64),g=c.getContext('2d',{willReadFrequently:true});g.drawImage(bmp,0,0,64,64);if(aerialBlank(g.getImageData(0,0,64,64).data)){bmp.close?.();return;}}
    this.sat=this.imageTexture(bmp,true,this.sat);this.satBox=[box.x,box.z,box.size];this.satReady=1;this.satFade=0;this.frameBG=null;}catch(e){console.warn('GPU satellite:',e.message)}}
  bakeHeight(){const d=this.dev,box=this.o.terrainBox,N=BUDGET.heightBake(box.size),meshes=this.groundMeshes();if(!meshes.length)return;
   const reuse=this.heightSize===N&&this.heightOwned;const tex=reuse?this.height:d.createTexture({size:[N,N],format:'r32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});

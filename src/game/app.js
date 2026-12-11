@@ -687,6 +687,7 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
     renderer.planInGame = mode === "play";
     crossfade();
     renderer.load(world, (mode === "map" || !world.terrainReady) && !renderer.planInGame);
+    sceneSettings.refresh();
     document.body.classList.remove("is-overview");
     renderer.setMode(visual);
     renderer.setBall(round.ball);

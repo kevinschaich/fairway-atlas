@@ -33,9 +33,10 @@ fn groundAlbedoStatic(xz:vec2f,sm:vec4f,fpm:f32)->vec3f{let uv=boxUV(xz);var bas
  var sq=xz;if(sm.g>.001&&sm.g<.5){let e=.3;let gg=vec2f(surfMask(xz+vec2f(e,0.)).g-surfMask(xz-vec2f(e,0.)).g,surfMask(xz+vec2f(0.,e)).g-surfMask(xz-vec2f(0.,e)).g);
   if(dot(gg,gg)>1e-8){sq=xz-normalize(gg)*(.75+(sm.g-.5)*1.2);base=textureSampleLevel(baseMap,linSamp,boxUV(sq),0.).rgb;}}
  let su=(sq-F.satBox.xy)/F.satBox.z;let s=gaTex(satMap,su,F.satBox.z,fpm);
- let inSat=F.satBox.w*step(0.,min(su.x,su.y))*step(max(su.x,su.y),1.);
  // Photo detail with the mapped surface's hue: fairways read as fairways, the photo supplies wear and variation.
- let sl=dot(s,vec3f(.3,.5,.2));let bl=dot(base,vec3f(.3,.5,.2));let photo=mix(base*(sl/max(bl,.01)),s,.5);
+ let sl=dot(s,vec3f(.3,.5,.2));
+ /* a pure black photo pixel is a hole in the survey's coverage (border, open sea), not ground: leave the painted colour there */
+ let inSat=F.satBox.w*step(0.,min(su.x,su.y))*step(max(su.x,su.y),1.)*smoothstep(.0015,.006,sl);let bl=dot(base,vec3f(.3,.5,.2));let photo=mix(base*(sl/max(bl,.01)),s,.5);
  base=mix(base,photo,F.extra.x*inSat*(1.-.9*smoothstep(.2,.3,sm.a)));  // aerial mow tracks read as contour rings on greens
  if(k==2.||k==4.||k==3.){base*=.96+.08*tn(xz*.014).b;}
  // wet beach: land within a few metres of the sea is darker and glossier-looking
