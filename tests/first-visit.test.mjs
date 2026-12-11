@@ -89,3 +89,30 @@ test('ground away from the waterline is not darkened as wet beach', () => {
   const s = fs.readFileSync(new URL('../src/game/gpu/shaders.js', import.meta.url), 'utf8');
   assert.ok(!s.includes('if(wb>0.){base*=mix(1.,.6,wb*(1.-seabedDrop(xz)/5.));}'), 'the darkening must fade out inland');
 });
+{
+  const { makeWorld } = await import('../src/game/engine.js');
+  const ring = (lon, lat, r) => Array.from({ length: 13 }, (_, i) => [lon + Math.cos(i / 12 * 2 * Math.PI) * r, lat + Math.sin(i / 12 * 2 * Math.PI) * r]);
+  const hole = { id: 1, number: 1, par: 4, route: [[0, 0], [0.003, 0]], tags: {} };
+  const base = { id: 'way/1', name: 'T', boundary: [ring(0.0015, 0, 0.01)], holes: [hole], features: [] };
+  test('a hole with no green on the map gets a plain round one, and can be played', () => {
+    const w = makeWorld(base, hole);
+    assert.equal(w.playable, true);
+    assert.ok(w.features.some((f) => f.id === 'estimated-green/1'));
+    assert.ok(w.warnings.some((x) => /green is not on the map/.test(x)));
+    assert.equal(base.features.length, 0, 'the course itself is not changed');
+  });
+  test('a hole line that stops short of its mapped green is run on to it', () => {
+    const green = { id: 'way/9', kind: 'green', coords: ring(0.00325, 0, 0.0001), holes: [], closed: true, tags: {} };
+    const w = makeWorld({ ...base, features: [green] }, hole);
+    assert.equal(w.playable, true);
+    assert.equal(w.green.id, 'way/9');
+    assert.ok(!w.features.some((f) => String(f.id).startsWith('estimated-green')));
+    assert.ok(w.warnings.some((x) => /stops \d+ m from its green/.test(x)));
+  });
+  test('a hole that ends on its mapped green is left alone', () => {
+    const green = { id: 'way/9', kind: 'green', coords: ring(0.003, 0, 0.0001), holes: [], closed: true, tags: {} };
+    const w = makeWorld({ ...base, features: [green] }, hole);
+    assert.equal(w.green.id, 'way/9');
+    assert.ok(!w.warnings.some((x) => /green/.test(x) && /not on the map|stops/.test(x)));
+  });
+}
