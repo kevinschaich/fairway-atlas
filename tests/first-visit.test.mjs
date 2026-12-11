@@ -69,3 +69,11 @@ test('a box the editing API refuses is fetched in quarters and joined without du
  const raw=await editingQuarters('https://x',[0,0,1,1],fetcher,{});
  assert.equal(calls.length,4);assert.equal(raw.elements.filter(e=>e.type==='way').length,1,'the way every quarter returned is kept once');assert.equal(raw.elements.filter(e=>e.type==='node').length,4);
 });
+test('the index knows which courses have holes on the map', () => {
+  const index = JSON.parse(fs.readFileSync(new URL('../public/data/course-index.json', import.meta.url), 'utf8'));
+  const by = new Map(index.courses.map((c) => [c.id, c]));
+  assert.ok(index.courses.every((c) => Number.isInteger(c.m) && c.m >= 0), 'every entry carries a hole count');
+  for (const id of ['way/871993734', 'relation/3741806', 'way/1019045811', 'relation/1783123']) assert.ok(by.get(id).m >= 18, id);
+  const none = index.courses.filter((c) => c.m === 0).length / index.courses.length;
+  assert.ok(none > 0.3 && none < 0.6, 'about half the world\'s courses have no holes mapped: ' + none.toFixed(2));
+});
