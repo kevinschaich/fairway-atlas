@@ -22,6 +22,9 @@ const completeCourse=holes=>{const n=holes.map(h=>+h.tags.ref);return holes.leng
 export function splitCourses(raw){
  if(raw.every(x=>x.tags['golf:course:name'])){const byName=new Map();for(const x of raw){const k=x.tags['golf:course:name'];if(!byName.has(k))byName.set(k,[]);byName.get(k).push(x)}return [...byName].filter(([,holes])=>completeCourse(holes)).map(([name,holes])=>({name,holes}))}
  if(raw.some(x=>x.tags['golf:course:name']))return [];
+ // Otherwise a hole named "<course> <its own number>" (Stadium 17, Valley 17) names its course.
+ const prefix=x=>{const m=/^(.*\p{L})[\s·:#-]*0*(\d+)$/u.exec((x.tags.name||'').trim());return m&&+m[2]===+x.tags.ref?m[1].trim().toLowerCase():''};
+ if(raw.every(prefix)){const byName=new Map();for(const x of raw){const k=prefix(x);if(!byName.has(k))byName.set(k,[]);byName.get(k).push(x)}const found=[...byName].filter(([,holes])=>completeCourse(holes));if(found.length)return found.map(([,holes])=>({name:/^(.*\p{L})/u.exec(holes[0].tags.name.trim().replace(/[\s·:#-]*\d+$/,''))[1],holes}))}
  const byRef=new Map();for(const x of raw){const k=+x.tags.ref;if(!byRef.has(k))byRef.set(k,[]);byRef.get(k).push(x)}
  const count=byRef.get(1)?.length||0,total=byRef.size;if(count<2||count>3||total<9||[...byRef].some(([k,v])=>v.length!==count||k<1||k>total))return [];
  const gap=(a,b)=>routeMetres([a.geometry.at(-1),b.geometry[0]]),orders=count===2?[[0,1],[1,0]]:[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];

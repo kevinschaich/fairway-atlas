@@ -46,3 +46,8 @@ import {splitCourses} from '../src/game/course-data.js';
  test('two unnamed courses are separated by walking green to next tee; the longer is selected',()=>{const long=row(100,18,.2).map(h=>({...h,geometry:[h.geometry[0],{lon:h.geometry[1].lon+.0001,lat:.2}]}));const c=parseRouting(item,{elements:[square,...long,...row(200,18,.6)]});assert.deepEqual(c.holes.map(h=>h.id),long.map(h=>h.id));assert.match(c.routingNote,/longest complete mapped routing/)});
  test('duplicate numbers that cannot be separated are still rejected',()=>{assert.throws(()=>parseRouting(item,{elements:[square,...row(100,18,.2),hole(300,4,.2,.1+3*.0032)]}),/AMBIGUOUS_ROUTING/);assert.throws(()=>parseRouting(item,{elements:[square,...row(100,18,.2,{'golf:course:name':'Main'}),...row(200,9,.6)]}),/AMBIGUOUS_ROUTING/);assert.deepEqual(splitCourses([...row(100,3,.2),...row(200,3,.2)]),[])});
 }
+{
+ const square={type:'way',id:1,geometry:[{lon:0,lat:0},{lon:1,lat:0},{lon:1,lat:1},{lon:0,lat:1},{lon:0,lat:0}]},item={id:'way/1',name:'Club',source:{type:'way',id:1}};
+ const row=(base,course,len)=>Array.from({length:18},(_,i)=>({type:'way',id:base+i,tags:{golf:'hole',ref:String(i+1),name:course+' '+(i+1)},geometry:[{lon:.5,lat:.5},{lon:.5+len,lat:.5}]}));
+ test('courses named in the hole names ("Stadium 17", "Valley 17") are separated by that name',()=>{const c=parseRouting(item,{elements:[square,...row(100,'Valley',.003),...row(200,'Stadium',.004)]});assert.match(c.name,/Stadium$/);assert.ok(c.holes.every(h=>h.id>=200));assert.match(c.routingNote,/Valley \(18 holes\)/)});
+}
