@@ -20,6 +20,10 @@ globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { parseRouting, joinRings } = await import("../src/game/course-data.js");
 const { normalizeOSM, facilityBounds } = await import("../src/game/data-sources.js");
 const { coastalWater } = await import("../src/game/coast.js");
+const { canopyBounds, readCanopy, packCanopy, canopyToken } = await import("../src/game/canopy-data.js");
+let token = null; // one access token for the whole run (the token service limits how often it is asked)
+await import("../src/game/vendor/geotiff.js");
+const GeoTIFF = globalThis.GeoTIFF;
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
 const cacheDir = arg("--cache") || path.join(root, ".cache/osm"), only = arg("--only")?.split(",");
 fs.mkdirSync(cacheDir, { recursive: true });
@@ -64,6 +68,13 @@ for (const [id] of list) {
     d.terrain = null;
     d.features.push(...coastalWater(d.features, d.center || item.center));
     d.packed = true;
+    // Tree cover (ESA WorldCover 2021, CC BY 4.0) for the same box the game would read; kept beside the map answers.
+    const cf = path.join(cacheDir, f + ".canopy.json");
+    if (!fs.existsSync(cf)) {
+      try { token ??= await canopyToken(); fs.writeFileSync(cf, JSON.stringify(packCanopy(await readCanopy(canopyBounds(d.boundary), GeoTIFF, token)))); }
+      catch (e) { console.log("  no tree cover for", id, String(e.message).slice(0, 100)); }
+    }
+    if (fs.existsSync(cf)) d.canopy = JSON.parse(fs.readFileSync(cf, "utf8"));
     // gzipped in the repository (a fifth of the size); the game unpacks it in the browser (packed-courses.js)
     const out = zlib.gzipSync(JSON.stringify(d), { level: 9 });
     fs.writeFileSync(path.join(outDir, id.replace("/", "-") + ".json.gz"), out);
@@ -72,6 +83,7 @@ for (const [id] of list) {
   } catch (e) { console.log("SKIP  ", id, byId.get(id)?.name, String(e.message).slice(0, 160)); }
 }
 fs.writeFileSync(path.join(root, "src/game/packed-courses.js"),
+  'import { unpackCanopy } from "./canopy-data.js";\n' +
   "// Written by scripts/pack-courses.mjs: the courses served from public/data/packed/ instead of the map servers.\n" +
   "// id → the name people know the course by (scripts/packed-courses.txt), in that file's order: best known first.\n" +
   "export const PACKED = new Map(" + JSON.stringify(packed.map((id) => [id, nameOf.get(id)])) + ");\n" +

@@ -5,6 +5,10 @@ export async function loadPacked(id, base, signal) {
   const res = await fetch(base + packedFile(id), { signal });
   if (!res.ok) throw Error("Packed course HTTP " + res.status);
   const buf = new Uint8Array(await res.arrayBuffer());
-  if (buf[0] !== 0x1f || buf[1] !== 0x8b) return JSON.parse(new TextDecoder().decode(buf));
-  return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+  const d =
+    buf[0] !== 0x1f || buf[1] !== 0x8b
+      ? JSON.parse(new TextDecoder().decode(buf))
+      : await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+  if (d.canopy) d.canopy = unpackCanopy(d.canopy);
+  return d;
 }
