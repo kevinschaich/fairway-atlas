@@ -18,7 +18,10 @@ for (const p of HOLE_PAGES)
     await page.setRequestInterception(true);
     page.on("request", (r) => (new URL(r.url()).origin === new URL(base).origin ? r.continue() : r.abort()));
     await page.goto(`${base}?course=${p.course}&hole=${p.hole}`, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => /Tap to swing|Space/.test(document.body.innerText) && !document.getElementById("holePoster"), { timeout: 120000 });
+    await page.waitForFunction(() => {
+      const c = document.getElementById("cover");   // the picture is taken of the finished tee view, after the cover has lifted
+      return /Tap to swing|Take your shot|Space/.test(document.body.innerText) && (!c || c.classList.contains("gone") || c.classList.contains("off"));
+    }, { timeout: 120000 });
     await page.addStyleTag({ content: HIDE });
     await new Promise((r) => setTimeout(r, 4000));
     await page.screenshot({ path: new URL(`../public/hole/${p.slug}-${shape}.jpg`, import.meta.url).pathname, type: "jpeg", quality: 82 });

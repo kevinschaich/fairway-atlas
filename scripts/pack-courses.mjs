@@ -84,6 +84,15 @@ for (const [id] of list) {
       catch (e) { console.log("  no tree cover for", id, String(e.message).slice(0, 100)); }
     }
     if (fs.existsSync(cf)) d.canopy = JSON.parse(fs.readFileSync(cf, "utf8"));
+    // Polygons the game would reject (self-crossing outlines) are left out here, so it does not build the scene, find
+    // them, and build it a second time (Oakmont did). Same test as src/game/validate-worker.js.
+    {
+      const { polygonValid } = await import("../src/game/engine.js");
+      const bad = (f) => f.closed && (!f.coords.every((p) => p.length === 2 && p.every(Number.isFinite)) ||
+        !polygonValid(f.coords.map((p) => [(p[0] - f.coords[0][0]) * 111320 * Math.cos(f.coords[0][1] * Math.PI / 180), (p[1] - f.coords[0][1]) * 111320])));
+      const n = d.features.length; d.features = d.features.filter((f) => !bad(f));
+      if (d.features.length < n) console.log("  left out", n - d.features.length, "invalid polygon(s) of", id);
+    }
     // gzipped in the repository (a fifth of the size); the game unpacks it in the browser (packed-courses.js)
     const out = zlib.gzipSync(JSON.stringify(d), { level: 9 });
     fs.writeFileSync(path.join(outDir, id.replace("/", "-") + ".json.gz"), out);

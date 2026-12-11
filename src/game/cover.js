@@ -96,6 +96,7 @@ export const cover = {
       if (r.origin) canvas.style.transformOrigin = `${r.origin[0]}px ${r.origin[1]}px`;
     };
     paint(); canvas.classList.add("on"); planOf = d;
+    globalThis.__tl?.push([Math.round(performance.now()), d.holes?.length ? "cover: plan drawn" : "cover: outline drawn"]);
     if (onResize) removeEventListener("resize", onResize);
     onResize = () => { if (this.active() && planOf === d) paint(); };
     addEventListener("resize", onResize);
