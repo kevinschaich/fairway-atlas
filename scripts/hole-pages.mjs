@@ -27,7 +27,7 @@ for (const p of HOLE_PAGES) {
     <meta property="og:url" content="${SITE}/hole/${p.slug}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:creator" content="@kevinschaich" />
-    <script>location.replace(${JSON.stringify(play)} + location.hash)</script>
+    <script>try{sessionStorage.setItem("fa-poster",${JSON.stringify(JSON.stringify({ slug: p.slug, name: p.name }))})}catch(e){}location.replace(${JSON.stringify(play)} + location.hash)</script>
   </head>
   <body style="margin:0;background:#0b0f0c;color:#e8eee4;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh">
     <a href="${esc(play)}" style="color:inherit">Play ${esc(p.name)}</a>

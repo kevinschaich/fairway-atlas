@@ -36,6 +36,7 @@ import {
 } from "./course-data.js";
 import { CourseRenderer } from "./renderer.js";
 import { postURL, shareLine, shareLink } from "./share-line.js";
+import { holePage } from "./hole-pages.js";
 import {
   clubs,
   makeWorld,
@@ -185,7 +186,9 @@ const renderer = new CourseRenderer($("scene"), (r, now) => {
   ) {
     r.autoPlan = false;
     r.setCamera("shot", round.ball);
-    if (r.cameraMotion.active) r.cameraMotion.active.duration = 2.6;
+    const covered = !!document.getElementById("holePoster");
+    if (r.cameraMotion.active) r.cameraMotion.active.duration = covered ? 0.05 : 2.6;
+    if (covered) setTimeout(() => window.__holePosterOff?.(), 250);
   }
   if (!world || renderer.overview) return;
   if (Math.floor(now / 1000) !== window.lastFpsSecond) {
@@ -401,6 +404,8 @@ const buildUI = (() => {
 window.__tl = window.__tl || [];
 function buildStage(t) {
   window.__tl.push([Math.round(performance.now()), t]);
+  const cap = document.querySelector("#holePoster span");
+  if (cap) cap.textContent = t;
   buildUI.stage(t);
 }
 renderer.onBuildStep = (s) => {
@@ -542,6 +547,10 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
   // A link that names a hole is an invitation to play it: once the course is built, stand on that tee
   // instead of staying on the course map the build shows meanwhile.
   const playAfter = toTee && mode === "play";
+  // A hole with its own page shows its picture while it is built (index.html owns the element).
+  const poster = playAfter && holePage(id, n);
+  if (poster) window.__holePoster?.(poster.slug, poster.name);
+  else window.__holePosterOff?.();
   const prefs = !fromLink && saved.last?.course === id && saved.last?.hole === n ? { ...saved.last } : null;
   pendingRefresh = null;
   autoPowerOnTerrain = !prefs;
@@ -701,7 +710,8 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
       renderer.repaintBase?.();
       fastPill = false;
       renderer.reveal = {
-        fast: false,
+        // Under the picture nobody watches the layers appear one by one, so they do not take a second each.
+        fast: !!poster,
         want: { elev: false, buildings: false, trees: false },
         p: { elev: 0, buildings: 0, trees: 0 },
         course: 0,
@@ -758,6 +768,7 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
     }
   } catch (e) {
     if (e.name !== "AbortError" && sequence === loadSequence) {
+      window.__holePosterOff?.();
       lastLoadFailure = { id, n, error: e.message };
       record("load failure", e.message, start);
       hud.set({ diagnostic: /Timed out after/.test(e.message)

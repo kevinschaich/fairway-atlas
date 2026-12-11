@@ -59,7 +59,7 @@ export class CourseRenderer {
   else this.showUnsupported('This browser does not support WebGPU.');
  }
  showUnsupported(msg){const d=document.createElement('div');d.className='engine-error';d.style.cssText='position:fixed;z-index:100;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:#e9f1dd;background:#12211d;font:15px/1.5 system-ui';
-  d.innerHTML=`<div><b>${GAME_NAME} needs WebGPU.</b><br>${String(msg).replace(/</g,'&lt;')}<br>Open this page in a current Chrome, Edge or Safari. Inside another app, use its \u201cOpen in browser\u201d option.</div>`;document.body.append(d);}
+  d.innerHTML=`<div><b>${GAME_NAME} needs WebGPU.</b><br>${String(msg).replace(/</g,'&lt;')}<br>Open this page in a current Chrome, Edge or Safari. Inside another app, use its \u201cOpen in browser\u201d option.</div>`;window.__holePosterOff?.();document.body.append(d);}
  addClub(){this.clubModel=new Group();this.clubPivot=new Group();this.clubModel.add(this.clubPivot);this.scene.add(this.clubModel);this.setClub(4)}
  resize(){const{width,height}=this.container.getBoundingClientRect();if(!width||!height)return;this.camera.aspect=width/height;this.camera.updateProjectionMatrix();if(this.world&&this.cameraType==='plan')this.setCamera('plan');else if(this.overviewRings&&this.overview)this.fitOverviewBoundary(this.overviewRings)}
  disposeGroup(g){if(!g)return;g.traverse(o=>{o.geometry?.dispose();o.material?.map?.dispose?.();});g.clear();}
