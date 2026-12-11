@@ -878,9 +878,6 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
     if (sequence === loadSequence && course.id === d.id) {
       course.canopy = d.canopy;
       world.canopy = d.canopy;
-      renderer.addTrees();
-      renderer.turfWorker?.postMessage({ type: "cover", canopy: d.canopy, focus: renderer.grassOrigin || world.tee });
-      renderer.setupLighting();
     }
   };
   const results = await Promise.allSettled([detail(), terrain(), contextTerrain(), scenery(), canopy()]);
