@@ -218,7 +218,8 @@ const renderer = new CourseRenderer($("scene"), (r, now) => {
   // a run of frames drawn since the last rebuild, and the trees planted (or two and a half seconds given to them).
   if (coverFor === loadSequence && cover.active() && world && course) {
     const settled =
-      !busy && r.cameraType === "shot" && !r.cameraMotion.active && world.terrainReady && !!r.gpu?.ready && !r.gpu.kindsBusy && !r.gpu.bunkersBusy;
+      !busy && r.cameraType === "shot" && !r.cameraMotion.active && world.terrainReady && !!r.gpu?.ready && !r.gpu.kindsBusy && !r.gpu.bunkersBusy &&
+      r.gpu.groundCompiled?.() !== false;
     if (settled && (course.stage === "complete" || cover.since() > 12000)) {
       if (coverOk == null) window.__tl.push([Math.round(performance.now()), "scene settled"]);
       coverOk ??= now;

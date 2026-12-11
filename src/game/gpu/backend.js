@@ -165,6 +165,9 @@ export class GpuBackend{
    // uber-shader for a start-up fallback took so long the Metal compiler service kept crashing)
    // ground permutations per effect set, compiled in the background the first time a set is used (the generic pipelines
    // draw meanwhile), then cached for the session
+   // true once the ground's own shaders for the effects in use are compiled (until then the generic pipeline draws it
+   // as flat grey: seconds on a first visit in Safari). The cover over a first load waits for this.
+   this.groundCompiled=()=>{const e=this.fxPipes.get((this.effectMask||0)>>>0);return !!(e&&(e.def||e.ready));};
    this.fxPipes=new Map();this.groundPipesFor=mask=>{let e=this.fxPipes.get(mask);if(!e){e={ready:false};this.fxPipes.set(mask,e);
      const A0=(desc)=>(this._cq=(this._cq||Promise.resolve()).catch(()=>{}).then(()=>d.createRenderPipelineAsync(desc)));
      Promise.all([...[0,1,2].map(k=>A0(terrDesc(k,mask))),A0(sandDesc(mask))]).then(p=>{e.terr=p.slice(0,3);e.sand=p[3];e.ready=true;}).catch(err=>{console.warn('ground permutation: retrying',mask,err?.message);setTimeout(()=>this.fxPipes.delete(mask),3000);});
