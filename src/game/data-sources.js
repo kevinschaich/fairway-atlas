@@ -1,5 +1,5 @@
 // All runtime geodata requests originate in the player's browser. No server proxy.
-export const PROVIDERS={editing:{name:'Editing API',url:'https://api.openstreetmap.org/api/0.6'},postpass:{name:'Postpass',url:'https://postpass.geofabrik.de/api/0.2/interpreter'},overpass:{name:'Overpass',url:'https://overpass-api.de/api/interpreter'}};
+export const PROVIDERS={editing:{name:'Editing API',url:'https://api.openstreetmap.org/api/0.6'},postpass:{name:'Postpass',url:'https://postpass.geofabrik.de/api/interpreter'},overpass:{name:'Overpass',url:'https://overpass-api.de/api/interpreter'}};
 export const PROVIDER_DEADLINE_MS=5000;
 export const providerAttempts=[];
 const cooldowns=new Map(),defaultOrder=['postpass','editing','overpass'];
@@ -52,7 +52,7 @@ export async function requestProviders(item,stage,{bbox,signal,order=getProvider
 function requestInWorker(item,stage,{bbox,signal,order,onAttempt,deadlineMs,validateResult,validationData}){
  signal?.throwIfAborted();
  return new Promise((resolve,reject)=>{
-  const worker=new Worker(new URL('./provider-worker.js',import.meta.url),{type:'module'});
+  const worker=new Worker(new URL('./provider-worker.js',import.meta.url),{type:'module',name:document.baseURI});
   const cleanup=()=>{worker.terminate();signal?.removeEventListener('abort',abort)};
   const abort=()=>{cleanup();reject(signal.reason)};
   signal?.addEventListener('abort',abort,{once:true});

@@ -25,7 +25,7 @@ import {courseGroundGeometry} from './landscape-mesh.js';
 import {addBuildings} from './landscape-buildings.js';
 import {paintInferredSea} from './coast.js';
 import {createTeeDivots} from './tee-divots.js';
-import {waterLevel} from './water-level.js';import {GAME_NAME} from './brand.js';import {createGolfBall,updateBallMaterial} from './golf-ball.js';import {createFlagstick} from './flagstick.js';import {createTeeDressing,createSwingDivot} from './tee-dressing.js';import {createPuttGrid} from './putt-grid.js';import {sandSurfaceFn} from './gpu/lip.js';
+import {waterLevel,isPond} from './water-level.js';import {GAME_NAME} from './brand.js';import {createGolfBall,updateBallMaterial} from './golf-ball.js';import {createFlagstick} from './flagstick.js';import {createTeeDressing,createSwingDivot} from './tee-dressing.js';import {createPuttGrid} from './putt-grid.js';import {sandSurfaceFn} from './gpu/lip.js';
 import {lonLatToTile,tileToLonLat,sampleTerrain} from './terrain.js';
 import {Vec3,Quat,MathUtils,Node,Group,Mesh,Line,LineSegments,Scene,Camera,Material,Texture,Geometry,OrbitControls,sphereGeometry,ringGeometry,cylinderGeometry,planeGeometry} from './core/index.js';
 
@@ -58,8 +58,8 @@ export class CourseRenderer {
   if(navigator.gpu)import('./gpu/backend.js').then(m=>{const g=new m.GpuBackend(this);return g.init().then(()=>{this.gpu=g;this.applyGpuEffects()})}).catch(e=>{console.error('WebGPU engine failed:',e);this.showUnsupported(e.message)});
   else this.showUnsupported('This browser does not support WebGPU.');
  }
- showUnsupported(msg){const d=document.createElement('div');d.className='engine-error';d.style.cssText='position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:#e9f1dd;background:#12211d;font:15px/1.5 system-ui';
-  d.innerHTML=`<div><b>${GAME_NAME} needs WebGPU.</b><br>${String(msg).replace(/</g,'&lt;')}<br>Use a current Chrome, Edge or Safari.</div>`;this.container.append(d);}
+ showUnsupported(msg){const d=document.createElement('div');d.className='engine-error';d.style.cssText='position:fixed;z-index:100;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:#e9f1dd;background:#12211d;font:15px/1.5 system-ui';
+  d.innerHTML=`<div><b>${GAME_NAME} needs WebGPU.</b><br>${String(msg).replace(/</g,'&lt;')}<br>Open this page in a current Chrome, Edge or Safari. Inside another app, use its \u201cOpen in browser\u201d option.</div>`;window.__holePosterOff?.();document.body.append(d);}
  addClub(){this.clubModel=new Group();this.clubPivot=new Group();this.clubModel.add(this.clubPivot);this.scene.add(this.clubModel);this.setClub(4)}
  resize(){const{width,height}=this.container.getBoundingClientRect();if(!width||!height)return;this.camera.aspect=width/height;this.camera.updateProjectionMatrix();if(this.world&&this.cameraType==='plan')this.setCamera('plan');else if(this.overviewRings&&this.overview)this.fitOverviewBoundary(this.overviewRings)}
  disposeGroup(g){if(!g)return;g.traverse(o=>{o.geometry?.dispose();o.material?.map?.dispose?.();});g.clear();}
@@ -103,7 +103,7 @@ export class CourseRenderer {
   const geo=courseGroundGeometry(world,this.terrainBox,courseView);if(!courseView){geo.userData.bake={box:{...this.terrainBox},N:BUDGET.heightBake(this.terrainBox.size)};world.__ground=(x,z)=>visibleGroundHeight(geo,x,z);}else world.__ground=null;   /* mirrors backend.bakeHeight; physics uses the drawn ground */mark('groundGeometry');
   this.terrain=new Mesh(geo,new Material({kind:'ground',map:texture}));this.group.add(this.terrain);
   this.mappingMesh=new Mesh(geo,new Material({kind:'unlit',transparent:true,opacity:0,depthWrite:false}));this.mappingMesh.position.y=.08;this.mappingMesh.visible=false;this.group.add(this.mappingMesh);
-  this.water={level:waterLevel(world,this.terrainBox)};mark('water');this.addFlag();this.setBall(world.tee);this.surfacesReady=true;
+  this.water={level:waterLevel(world,this.terrainBox),pond:isPond(world)};mark('water');this.addFlag();this.setBall(world.tee);this.surfacesReady=true;
   setTimeout(()=>{if(this.generation!==generation)return;this.effectGroup('buildings',()=>addBuildings(this));this.onDetail?.()},0);
  }
  showOverview(item,signal,onStage){

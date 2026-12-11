@@ -113,8 +113,14 @@ function resample(r,seg){const o=[];for(let i=0;i<r.length;i++){const a=r[i],b=r
 const area=r=>{let s=0;for(let i=0,j=r.length-1;i<r.length;j=i++)s+=(r[j][0]-r[i][0])*(r[j][1]+r[i][1]);return s/2;};
 export function bunkersInBox(world,box,margin=.07){const m=box.size*margin,x0=box.x+m,z0=box.z+m,x1=box.x+box.size-m,z1=box.z+box.size-m;
  return world.features.filter(f=>(f.kind==='bunker'||f.kind==='sand')&&f.closed&&f.points.every(p=>p[0]>x0&&p[0]<x1&&p[1]>z0&&p[1]<z1));}
-export function bunkerGeometry(world,box){const S=[],N=[],U=[],C=[],W=[];const B=BUNKER;
- for(const f of bunkersInBox(world,box)){const rings=smoothRings(f).map(r=>resample(r,B.seg));if(!rings.length)continue;
+// The build is pure in (the bunkers inside the box, the box) and three callers ask for it during one load (the drawn sand,
+// and the walkable sand twice), so the last answer is kept: about 1 s of main-thread work per repeat on a links hole.
+let lastBunkers=null;
+export function bunkerGeometry(world,box){const feats=bunkersInBox(world,box),L=lastBunkers;
+ if(L&&L.x===box.x&&L.z===box.z&&L.size===box.size&&L.feats.length===feats.length&&feats.every((f,i)=>f===L.feats[i]&&f.points===L.pts[i]&&f.points.length===L.len[i]))return L.out;
+ const out=buildBunkerGeometry(feats);lastBunkers={x:box.x,z:box.z,size:box.size,feats,pts:feats.map(f=>f.points),len:feats.map(f=>f.points.length),out};return out;}
+function buildBunkerGeometry(feats){const S=[],N=[],U=[],C=[],W=[];const B=BUNKER;
+ for(const f of feats){const rings=smoothRings(f).map(r=>resample(r,B.seg));if(!rings.length)continue;
   // outer CCW, holes CW (in x/z) for the triangulator
   let [outer,...holes]=rings;if(area(outer)<0)outer=outer.slice().reverse();holes=holes.map(h=>area(h)>0?h.slice().reverse():h);
   const pts=[outer,...holes].flat();let tris;try{tris=triangulateShape(outer.map(p=>[p[0],p[1]]),holes.map(h=>h.map(p=>[p[0],p[1]])));}catch{continue}
@@ -127,7 +133,7 @@ export function bunkerGeometry(world,box){const S=[],N=[],U=[],C=[],W=[];const B
   // conform: a split interior edge must also be split in its neighbour (else T-junction cracks)
   for(let pass=0;pass<8;pass++){let any=false;const out=[];for(const t of T){let done=false;for(let k=0;k<3&&!done;k++){const x=t[k],y=t[(k+1)%3],z=t[(k+2)%3];const key=x<y?x+','+y:y+','+x;const m=mid.get(key);if(m!=null){out.push([x,m,z],[m,y,z]);done=true;any=true;}}if(!done)out.push(t);}T=out;if(!any)break;}
   // distance from each vertex to the ring (bowl profile) + direction into the bunker, via a bucket grid of ring segments
-  const segs=[];for(const r of [outer,...holes])for(let i=0;i<r.length;i++)segs.push([r[i],r[(i+1)%r.length]]);const G=1,buck=new Map(),kb=(i,j)=>i+','+j;
+  const segs=[];for(const r of [outer,...holes])for(let i=0;i<r.length;i++)segs.push([r[i],r[(i+1)%r.length]]);const G=1,buck=new Map(),kb=(i,j)=>(i+1e6)*4e6+(j+1e6);
   for(const sg of segs){const x0=Math.floor(Math.min(sg[0][0],sg[1][0])/G),x1=Math.floor(Math.max(sg[0][0],sg[1][0])/G),z0=Math.floor(Math.min(sg[0][1],sg[1][1])/G),z1=Math.floor(Math.max(sg[0][1],sg[1][1])/G);for(let i=x0;i<=x1;i++)for(let j=z0;j<=z1;j++){const k=kb(i,j);(buck.get(k)||buck.set(k,[]).get(k)).push(sg);}}
   const R=Math.ceil(B.round/G)+1;const dist=p=>{let best=B.round+1,dx=0,dz=0;const ci=Math.floor(p[0]/G),cj=Math.floor(p[1]/G);for(let i=ci-R;i<=ci+R;i++)for(let j=cj-R;j<=cj+R;j++){const L=buck.get(kb(i,j));if(!L)continue;for(const [a,b] of L){const ex=b[0]-a[0],ez=b[1]-a[1],l2=ex*ex+ez*ez||1e-12;let t=((p[0]-a[0])*ex+(p[1]-a[1])*ez)/l2;t=t<0?0:t>1?1:t;const qx=a[0]+ex*t,qz=a[1]+ez*t,d=Math.hypot(p[0]-qx,p[1]-qz);if(d<best){best=d;dx=p[0]-qx;dz=p[1]-qz;}}}const l=Math.hypot(dx,dz)||1;return [Math.min(best,B.round),dx/l,dz/l];};
   const D=V.map((p,i)=>i<pts.length?null:dist(p));{let o=0;for(const r of [outer,...holes]){const n=r.length;for(let i=0;i<n;i++){const a=r[(i+n-1)%n],b=r[(i+1)%n];let nx=-(b[1]-a[1]),nz=b[0]-a[0];const l=Math.hypot(nx,nz)||1;D[o+i]=[0,nx/l,nz/l];}o+=n;}}
@@ -143,7 +149,7 @@ export function bunkerGeometry(world,box){const S=[],N=[],U=[],C=[],W=[];const B
 // triangle exactly as the rasterizer interpolates it. Returns the absolute sand height at (x,z), or null outside the sand.
 export function sandSurfaceFn(world,box,ground){const g=bunkerGeometry(world,box),P=g.sand.pos,U=g.sand.uv,n=g.sand.count;if(!n)return null;
  const B=BUNKER,H=new Float32Array(n);for(let i=0;i<n;i++){const x=Math.min(U[i*2+1]/B.round,1);H[i]=ground(P[i*3],P[i*3+2])-B.lip-B.bowl*(1-(1-x)*(1-x));}
- const G=1,buck=new Map(),kb=(i,j)=>i+','+j;
+ const G=1,buck=new Map(),kb=(i,j)=>(i+1e6)*4e6+(j+1e6);
  for(let t=0;t<n;t+=3){const xs=[P[t*3],P[t*3+3],P[t*3+6]],zs=[P[t*3+2],P[t*3+5],P[t*3+8]];for(let i=Math.floor(Math.min(...xs)/G);i<=Math.floor(Math.max(...xs)/G);i++)for(let j=Math.floor(Math.min(...zs)/G);j<=Math.floor(Math.max(...zs)/G);j++){const k=kb(i,j);(buck.get(k)||buck.set(k,[]).get(k)).push(t);}}
  return (x,z)=>{const L=buck.get(kb(Math.floor(x/G),Math.floor(z/G)));if(!L)return null;
   for(const t of L){const ax=P[t*3],az=P[t*3+2],bx=P[t*3+3],bz=P[t*3+5],cx=P[t*3+6],cz=P[t*3+8];const d=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);if(Math.abs(d)<1e-12)continue;

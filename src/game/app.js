@@ -35,6 +35,8 @@ import {
   joinRings,
 } from "./course-data.js";
 import { CourseRenderer } from "./renderer.js";
+import { postURL, shareLine, shareLink } from "./share-line.js";
+import { holePage } from "./hole-pages.js";
 import {
   clubs,
   makeWorld,
@@ -184,7 +186,9 @@ const renderer = new CourseRenderer($("scene"), (r, now) => {
   ) {
     r.autoPlan = false;
     r.setCamera("shot", round.ball);
-    if (r.cameraMotion.active) r.cameraMotion.active.duration = 2.6;
+    const covered = !!document.getElementById("holePoster");
+    if (r.cameraMotion.active) r.cameraMotion.active.duration = covered ? 0.05 : 2.6;
+    if (covered) setTimeout(() => window.__holePosterOff?.(), 250);
   }
   if (!world || renderer.overview) return;
   if (Math.floor(now / 1000) !== window.lastFpsSecond) {
@@ -400,6 +404,8 @@ const buildUI = (() => {
 window.__tl = window.__tl || [];
 function buildStage(t) {
   window.__tl.push([Math.round(performance.now()), t]);
+  const cap = document.querySelector("#holePoster span");
+  if (cap) cap.textContent = t;
   buildUI.stage(t);
 }
 renderer.onBuildStep = (s) => {
@@ -536,8 +542,15 @@ function crossfade() {
     );
   } catch {}
 }
-async function loadCourse(id, n = 1, { fromLink = false } = {}) {
+async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
   if (busy && !loadingCourse) return;
+  // A link that names a hole is an invitation to play it: once the course is built, stand on that tee
+  // instead of staying on the course map the build shows meanwhile.
+  const playAfter = toTee && mode === "play";
+  // A hole with its own page shows its picture while it is built (index.html owns the element).
+  const poster = playAfter && holePage(id, n);
+  if (poster) window.__holePoster?.(poster.slug, poster.name);
+  else window.__holePosterOff?.();
   const prefs = !fromLink && saved.last?.course === id && saved.last?.hole === n ? { ...saved.last } : null;
   pendingRefresh = null;
   autoPowerOnTerrain = !prefs;
@@ -670,6 +683,7 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
     linkAtTee = fromLink;
     imagery = null;
     imageryToken++;
+    if (playAfter) mode = "play";
     renderer.planInGame = mode === "play";
     crossfade();
     renderer.load(world, (mode === "map" || !world.terrainReady) && !renderer.planInGame);
@@ -696,7 +710,8 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
       renderer.repaintBase?.();
       fastPill = false;
       renderer.reveal = {
-        fast: false,
+        // Under the picture nobody watches the layers appear one by one, so they do not take a second each.
+        fast: !!poster,
         want: { elev: false, buildings: false, trees: false },
         p: { elev: 0, buildings: 0, trees: 0 },
         course: 0,
@@ -753,6 +768,7 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
     }
   } catch (e) {
     if (e.name !== "AbortError" && sequence === loadSequence) {
+      window.__holePosterOff?.();
       lastLoadFailure = { id, n, error: e.message };
       record("load failure", e.message, start);
       hud.set({ diagnostic: /Timed out after/.test(e.message)
@@ -878,9 +894,6 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
     if (sequence === loadSequence && course.id === d.id) {
       course.canopy = d.canopy;
       world.canopy = d.canopy;
-      renderer.addTrees();
-      renderer.turfWorker?.postMessage({ type: "cover", canopy: d.canopy, focus: renderer.grassOrigin || world.tee });
-      renderer.setupLighting();
     }
   };
   const results = await Promise.allSettled([detail(), terrain(), contextTerrain(), scenery(), canopy()]);
@@ -1087,6 +1100,17 @@ function render() {
       },
     },
     timings: `Map ${timings.map.toFixed(0)} ms · Terrain ${timings.terrain.toFixed(0)} ms · First view ${timings.playable.toFixed(0)} ms`,
+    share: (() => {
+      const text = shareLine({
+        name: course.id === "pebble" ? "Pebble Beach" : course.name,
+        hole: hole.number,
+        strokes: round.strokes,
+        complete: round.complete,
+        last: round.shots?.at(-1),
+        toPin,
+      });
+      return text ? { text, href: postURL(text, shareLink(location.href, course.id, hole.number)) } : null;
+    })(),
     lastShot: round.last
       ? {
           carry: Math.round(round.last.carry / YARD),
@@ -2042,12 +2066,12 @@ const initialLink = readShareState(location.href);
 await loadCourse(
   initialLink.course || (initialLink.hasRoute ? "pebble" : saved.last?.course) || "pebble",
   initialLink.hole || (initialLink.hasRoute ? 1 : saved.last?.hole) || 7,
-  { fromLink: initialLink.hasRoute },
+  { fromLink: initialLink.hasRoute, toTee: !!initialLink.hole },
 );
 window.addEventListener("popstate", () => {
   const link = readShareState(location.href);
   sceneSettings.applyURL();
-  if (link.hasRoute) loadCourse(link.course || "pebble", link.hole || 1, { fromLink: true });
+  if (link.hasRoute) loadCourse(link.course || "pebble", link.hole || 1, { fromLink: true, toTee: !!link.hole });
 });
 
 // Performance overlay: press ` (backquote) to toggle. Real frame rate from rAF spacing, CPU time per

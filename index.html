@@ -12,6 +12,7 @@
     <meta property="og:image" content="https://kevinschaich.com/og/fairway-atlas.png" />
     <meta property="og:url" content="https://kevinschaich.com/project/fairway-atlas/" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:creator" content="@kevinschaich" />
     <!-- Loading telemetry the Loading details panel reads; starts before any module loads. -->
     <script>window.__lt=[];window.__ev=[];document.addEventListener("data-progress",e=>window.__ev.push([Math.round(performance.now()),e.detail.stage,String(e.detail.message).slice(0,70)]));window.__t0=performance.now();try{new PerformanceObserver(l=>{for(const e of l.getEntries())window.__lt.push([Math.round(e.startTime),Math.round(e.duration)])}).observe({type:"longtask",buffered:true})}catch(e){}</script>
   <script>
@@ -29,6 +30,40 @@
 </script>
 </head>
   <body>
+    <style>
+      #holePoster{position:fixed;inset:0;z-index:2000;background:#0b0f0c;pointer-events:none;transition:opacity .9s ease}
+      #holePoster.gone{opacity:0}
+      #holePoster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+      #holePoster div{position:absolute;left:0;right:0;bottom:0;padding:72px 22px calc(34px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.82));color:#fff;font:15px/1.35 system-ui,-apple-system,sans-serif}
+      #holePoster b{display:block;font-size:24px;letter-spacing:-.01em;margin-bottom:4px}
+      #holePoster span{opacity:.82}
+    </style>
+    <script>
+      // A link to a hole with its own page shows that hole's picture while the course is built, instead of an empty
+      // screen: a first visit takes 10 to 25 seconds before there is anything to look at.
+      window.__holePoster = function (slug, name) {
+        if (document.getElementById("holePoster") || window.__holePosterDone) return;
+        var d = document.createElement("div");
+        d.id = "holePoster";
+        d.innerHTML = '<img alt=""><div><b></b><span>Building the hole\u2026</span></div>';
+        d.querySelector("img").src = "hole/" + slug + (innerHeight > innerWidth ? "-tall" : "-wide") + ".jpg";
+        d.querySelector("b").textContent = name;
+        document.body.appendChild(d);
+        setTimeout(window.__holePosterOff, 45000);
+      };
+      window.__holePosterOff = function () {
+        window.__holePosterDone = true;
+        var d = document.getElementById("holePoster");
+        if (!d) return;
+        d.classList.add("gone");
+        setTimeout(function () { d.remove(); }, 1000);
+      };
+      try {
+        var hp = JSON.parse(sessionStorage.getItem("fa-poster") || "null");
+        sessionStorage.removeItem("fa-poster");
+        if (hp && /^[a-z0-9-]+$/.test(hp.slug)) window.__holePoster(hp.slug, hp.name);
+      } catch (e) {}
+    </script>
     <div id="root"></div>
     <script type="module" src="./src/main.tsx"></script>
   </body>

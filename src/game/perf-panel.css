@@ -94,3 +94,6 @@
 @media (max-width:760px){#fxPanel{left:12px;right:12px;width:auto;top:70px}#fpsCard{right:12px}}
 @media (prefers-reduced-motion:reduce){#fxPanel,#fxPanel .fx-row,#fxPanel .fx-bar i,#fxPanel .fx-pass i::after{animation:none!important;transition:none!important}}
 #fxPanel .fx-pass.is-note span{white-space:normal}
+
+/* phones: the card would cover the course search and the shot result; the panel stays reachable on wider screens */
+@media (max-width:639px){#fpsCard{display:none}}
