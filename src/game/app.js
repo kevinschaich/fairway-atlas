@@ -38,6 +38,8 @@ import { CourseRenderer } from "./renderer.js";
 import { postURL, shareLine, shareLink } from "./share-line.js";
 import { holePage } from "./hole-pages.js";
 import { cover } from "./cover.js";
+import { PACKED, loadPacked } from "./packed-courses.js";
+import { explainFailure, nearestPlayable, outlineFor } from "./load-failure.js";
 import { warmTeeDressing } from "./tee-dressing.js";
 import {
   clubs,
@@ -79,8 +81,17 @@ let globalIndex = [],
   loadSequence = 0,
   loadingCourse = false,
   lastLoadFailure = null;
+// With nothing typed, the search lists the best-known packed courses: each opens without asking a map server.
+function popularCourses() {
+  return [...PACKED].slice(0, 16).map(([id, name]) => {
+    const c = globalIndex.find((x) => x.id === id);
+    return { ...(c || { id, location: "", live: true, source: { type: id.split("/")[0], id: +id.split("/")[1] } }), name: name || c?.name || id };
+  });
+}
 const indexReady = readIndex()
   .then((items) => {
+    // a packed course is also found by the name people know it by ("Kiawah Ocean Course" is "The Ocean Course" on the map)
+    for (const c of items) if (PACKED.get(c.id)) c.search += " " + normalize(PACKED.get(c.id));
     globalIndex = items;
     return items;
   })
@@ -569,7 +580,7 @@ function crossfade() {
     );
   } catch {}
 }
-async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
+async function loadCourse(id, n = 1, { fromLink = false, toTee = false, prefer = "" } = {}) {
   if (busy && !loadingCourse) return;
   // A link that names a hole is an invitation to play it: once the course is built, stand on that tee
   // instead of staying on the course map the build shows meanwhile.
@@ -625,13 +636,28 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
   try {
     let item =
       catalog.find((c) => c.id === id) || globalIndex.find((c) => c.id === id) || searchItems.find((c) => c.id === id);
-    let d = cache.get(id);
-    const fast = fastLoad.enabled() && mode === "play";
+    // `prefer` (a point entry's own name, "Bethpage Black") chooses among the courses inside one outline.
+    if (item && prefer) item = { ...item, prefer };
+    let d = prefer ? null : cache.get(id);
+    const fast = fastLoad.enabled() && mode === "play" && !prefer;
     if (!d && fast) {
       d = await fastLoad.getCourse(id);
       if (d) cache.set(id, d);
     }
     if (sequence !== loadSequence) return;
+    if (!d && PACKED.has(id) && !prefer) {
+      // One of the courses people open first: its parsed map data is a file of this site, so no map server is asked.
+      try {
+        d = await loadPacked(id, "./data/", signal);
+        record("packed course", d.name, start);
+      } catch (e) {
+        if (signal.aborted) throw e;
+        d = null;
+        record("packed course", "unavailable, asking the map servers: " + e.message);
+      }
+      if (sequence !== loadSequence) return;
+      if (d) item ??= { id, name: d.name, location: d.location, center: d.center, source: { type: id.split("/")[0], id: +id.split("/")[1] }, live: true };
+    }
     if (!d && item?.live && !covered) startOverview(item, n, signal, start);
     if (sequence !== loadSequence) return;
     if (!d) {
@@ -645,6 +671,12 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
         item = globalIndex.find((c) => c.id === id);
         if (item?.live && !covered) startOverview(item, n, signal, start);
         if (covered && !poster) cover.name(item?.name);
+      }
+      if (item?.source?.type === "node" && !item.routingFile) {
+        // A point entry (Bethpage Black is a pin inside Bethpage State Park's outline) opens the outline it sits in.
+        await indexReady;
+        const outline = outlineFor(globalIndex, item);
+        if (outline) return loadCourse(outline.id, n, { fromLink, toTee, prefer: item.name });
       }
       if (item?.source?.type === "node" && !item.routingFile)
         throw Error(
@@ -788,7 +820,14 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
     cache.set(id, d);
     timings.map = performance.now() - start;
     const nextCourse = structuredClone(d);
-    const nextHole = n == null ? nextCourse.holes[0] : nextCourse.holes.find((h) => h.number === n);
+    let nextHole = n == null ? nextCourse.holes[0] : nextCourse.holes.find((h) => h.number === n);
+    if (!nextHole && nextCourse.holes.length) {
+      // Only some holes are mapped (Torrey Pines South has 9 to 18): start on the first one there is, and say so.
+      nextHole = nextCourse.holes[0];
+      const asked = n;
+      n = nextHole.number;
+      setTimeout(() => toast(`Hole ${asked} is not mapped here yet. Starting on hole ${n}.`), covered ? 3000 : 0);
+    }
     if (!nextHole)
       throw Error(
         "Hole " +
@@ -932,10 +971,19 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
         ? "Requests timed out · retry ↗"
         : "Mapping issue · details ↗" });
       hud.set((h) => ({ timings: h.timings.replace("hole geometry loading", "hole geometry unavailable") }));
-      if (covered && !world) {
-        // Nothing playable behind the cover: say so in it, with a course that works one click away.
-        cover.fail("This course could not be opened", e.message, [
-          { label: "Play Pebble Beach", primary: true, run: () => loadCourse("pebble", 1) },
+      if (covered) {
+        // Say so in the cover, in plain words, with a course that works one click away.
+        const said = explainFailure(e.message),
+          failed = globalIndex.find((c) => c.id === id),
+          near = nearestPlayable(globalIndex, failed?.center, id);
+        cover.fail(said.title, said.why, [
+          ...(said.retry ? [{ label: "Try again", primary: true, run: () => loadCourse(id, n, { fromLink, toTee }) }] : []),
+          ...(near && near.km < 80
+            ? [{ label: `Play ${near.course.name} (${Math.max(1, Math.round(near.km))} km away)`, primary: !said.retry, run: () => loadCourse(near.course.id, 1, { toTee: true }) }]
+            : []),
+          world && course && course.id !== id
+            ? { label: `Back to ${course.name}`, primary: !said.retry && !(near && near.km < 80), run: () => cover.off() }
+            : { label: "Play Pebble Beach", primary: !said.retry && !(near && near.km < 80), run: () => loadCourse("pebble", 1, { toTee: true }) },
           { label: "Find another course", run: () => openSearch() },
         ]);
       } else if (renderer.overview) {
@@ -1589,7 +1637,15 @@ function renderSearch() {
   window.requestedSearchHole = requestedHole;
   const local = catalog.map((c) => ({ ...c, search: normalize(c.name + " " + c.location) }));
   const candidates = [...local, ...globalIndex.filter((c) => !local.some((l) => l.sourceId === c.id))];
-  const items = q.trim() ? searchIndex(candidates, q, 35) : local;
+  // Courses that will open come first: the packed ones, then those with holes on the map, then the unknown; a course
+  // with no holes mapped, or a pin with no outline near it, goes last and says so.
+  const state = (c) =>
+    !c.id.includes("/") || PACKED.has(c.id) ? 0
+    : c.id.startsWith("node/") ? (outlineFor(globalIndex, c) ? 2 : 4)
+    : c.m > 0 ? 1 : c.m === 0 ? 3 : 2;
+  const items = q.trim()
+    ? searchIndex(candidates, q, 120).map((c, i) => [state(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 35).map((x) => x[2])
+    : [...local, ...popularCourses().filter((c) => !local.some((l) => l.sourceId === c.id))];
   searchItems = items;
   window.visibleCourses = items;
   hud.set((h) => ({
@@ -1598,9 +1654,9 @@ function renderSearch() {
       requestedHole,
       items: items.map((c) => ({
         id: c.id,
-        name: c.name,
         location: c.location,
-        note: c.id.startsWith("node/") ? "No course map yet" : "",
+        name: PACKED.get(c.id) || c.name,
+        note: state(c) === 4 ? "Only a pin on the map" : state(c) === 3 ? "No holes mapped yet" : "",
         holes: (cache.get(c.id)?.holes || Array.from({ length: c.holes || 0 }, (_, n) => ({ number: n + 1 }))).map((x) => x.number),
       })),
       empty: globalIndex.length

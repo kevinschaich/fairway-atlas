@@ -1,0 +1,79 @@
+// Pack the courses people open first, so the published site serves each from its own file (public/data/packed/) and
+// opening one asks no map server at all: it is the parsed course exactly as the game builds it from OpenStreetMap,
+// made by the game's own parser (src/game/course-data.js) from the OSM editing API's answers.
+//
+//   node scripts/pack-courses.mjs [--cache DIR] [--only ID,ID]
+//
+// The list is scripts/packed-courses.txt (one "type/id|name" per line). Answers are kept in DIR (default
+// .cache/osm) so a re-run fetches only what is missing; delete a file there to refresh that course. Requests go to
+// api.openstreetmap.org only, one at a time with a pause. Writes src/game/packed-courses.js (the ids the game knows
+// are packed). Data © OpenStreetMap contributors, ODbL.
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { fileURLToPath } from "node:url";
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+globalThis.window = globalThis;
+globalThis.document = { dispatchEvent() {}, baseURI: "http://x/" };
+globalThis.CustomEvent = class {};
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+const { parseRouting, joinRings } = await import("../src/game/course-data.js");
+const { normalizeOSM, facilityBounds } = await import("../src/game/data-sources.js");
+const { coastalWater } = await import("../src/game/coast.js");
+const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
+const cacheDir = arg("--cache") || path.join(root, ".cache/osm"), only = arg("--only")?.split(",");
+fs.mkdirSync(cacheDir, { recursive: true });
+const outDir = path.join(root, "public/data/packed");
+fs.mkdirSync(outDir, { recursive: true });
+const index = JSON.parse(fs.readFileSync(path.join(root, "public/data/course-index.json"), "utf8")).courses;
+const byId = new Map(index.map((c) => [c.id, c]));
+const list = fs.readFileSync(path.join(root, "scripts/packed-courses.txt"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => l.split("|"));
+const nameOf = new Map(list.map(([id, name]) => [id, name || ""]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function get(url, file) {
+  if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
+  for (let attempt = 0; ; attempt++) {
+    await sleep(2500);
+    const r = await fetch(url, { headers: { "User-Agent": "fairway-atlas-pack/1" } });
+    if (r.status === 429 && attempt < 8) { await sleep((+((await r.text()).match(/in (\d+) seconds/)?.[1] ?? 30) + 3) * 1000); continue; }
+    if (!r.ok) throw Error(`HTTP ${r.status} ${(await r.text()).slice(0, 120)}`);
+    const t = await r.text(); fs.writeFileSync(file, t); return JSON.parse(t);
+  }
+}
+const packed = [];
+let bytes = 0;
+for (const [id] of list) {
+  if (only && !only.includes(id)) { if (fs.existsSync(path.join(outDir, id.replace("/", "-") + ".json.gz"))) packed.push(id); continue; }
+  try {
+    const c = byId.get(id);
+    if (!c) throw Error("not in the course index");
+    const [type, num] = id.split("/");
+    if (type === "node") throw Error("a point entry has no outline to pack");
+    const item = { ...c, live: true, source: { type, id: +num } };
+    const f = id.replace("/", "_");
+    const boundary = normalizeOSM(await get(`https://api.openstreetmap.org/api/0.6/${id}/full.json`, path.join(cacheDir, f + ".boundary.json")));
+    if (!joinRings(boundary.elements.find((e) => e.type === type && e.id === +num) || {}).length) throw Error("no closed outline");
+    const bbox = facilityBounds(boundary, item);
+    const data = normalizeOSM(await get(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox.map((n) => n.toFixed(7)).join(",")}`, path.join(cacheDir, f + ".map.json")));
+    // exactly what the game does with a complete answer (app.js loadCourse, live path)
+    const els = new Map(data.elements.map((e) => [e.type + "/" + e.id, e]));
+    for (const e of boundary.elements) els.set(e.type + "/" + e.id, e);
+    const d = parseRouting(item, { ...data, elements: [...els.values()] });
+    d.stage = "complete";
+    d.detailVersion = 4;
+    d.terrain = null;
+    d.features.push(...coastalWater(d.features, d.center || item.center));
+    d.packed = true;
+    // gzipped in the repository (a fifth of the size); the game unpacks it in the browser (packed-courses.js)
+    const out = zlib.gzipSync(JSON.stringify(d), { level: 9 });
+    fs.writeFileSync(path.join(outDir, id.replace("/", "-") + ".json.gz"), out);
+    bytes += out.length; packed.push(id);
+    console.log("packed", id, c.name, d.holes.length, "holes", d.features.length, "features", (out.length / 1024).toFixed(0), "KB");
+  } catch (e) { console.log("SKIP  ", id, byId.get(id)?.name, String(e.message).slice(0, 160)); }
+}
+fs.writeFileSync(path.join(root, "src/game/packed-courses.js"),
+  "// Written by scripts/pack-courses.mjs: the courses served from public/data/packed/ instead of the map servers.\n" +
+  "// id → the name people know the course by (scripts/packed-courses.txt), in that file's order: best known first.\n" +
+  "export const PACKED = new Map(" + JSON.stringify(packed.map((id) => [id, nameOf.get(id)])) + ");\n" +
+  fs.readFileSync(path.join(root, "scripts/packed-courses.tail.js"), "utf8"));
+console.log(packed.length, "courses packed,", (bytes / 1e6).toFixed(1), "MB written this run");

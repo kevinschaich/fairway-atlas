@@ -27,6 +27,17 @@ export function normalizePostpass(data){
 }
 export function facilityBounds(data,item){const f=data.elements.find(e=>e.type===item.source.type&&e.id===Number(item.source.id));if(!f)throw Error('Selected course boundary is missing');const points=f.geometry||(f.members||[]).filter(m=>m.role==='outer').flatMap(m=>m.geometry||[]);if(!points.length)throw Error('Selected course has no polygon boundary');const padLat=60/111320,padLon=padLat/Math.cos(points[0].lat*Math.PI/180),bbox=[Math.min(...points.map(p=>p.lon))-padLon,Math.min(...points.map(p=>p.lat))-padLat,Math.max(...points.map(p=>p.lon))+padLon,Math.max(...points.map(p=>p.lat))+padLat];validate(item,'routing',bbox);return bbox}
 export function sourceError(e,deadlineMs=PROVIDER_DEADLINE_MS,phase='request'){return e.name==='TimeoutError'?`Timed out after ${deadlineMs.toLocaleString('en-US')} ms while ${phase}`:e instanceof TypeError?`Browser network/CORS failure while ${phase}; the browser did not expose an HTTP response`:e.message}
+// A box the editing API refused, fetched as its four quarters (and theirs, once more, if needed) and joined: the map call
+// returns every way whole, so joining by id loses nothing.
+export async function editingQuarters(base,bbox,fetcher,options,depth=0){
+ const [w,s,e,n]=bbox,mx=(w+e)/2,my=(s+n)/2,elements=new Map();
+ const raws=await Promise.all([[w,s,mx,my],[mx,s,e,my],[w,my,mx,n],[mx,my,e,n]].map(async b=>{
+  const r=await fetcher(base+'/map.json?'+new URLSearchParams({bbox:b.map(v=>v.toFixed(7)).join(',')}),options);
+  if(r.status===400&&depth<2)return editingQuarters(base,b,fetcher,options,depth+1);
+  if(!r.ok)throw Error('HTTP '+r.status);return r.json()}));
+ for(const raw of raws)for(const el of raw.elements||[])elements.set(el.type+'/'+el.id,el);
+ return{...raws[0],elements:[...elements.values()]};
+}
 export async function requestProviders(item,stage,{bbox,signal,order=getProviderOrder(),fetcher=fetch,onAttempt=()=>{},deadlineMs=PROVIDER_DEADLINE_MS,validateResult,validationData}={}){
  // Shader compilation must not delay network cancellation. The worker makes
  // these same HTTPS requests directly from the player's browser/IP.
@@ -42,7 +53,10 @@ export async function requestProviders(item,stage,{bbox,signal,order=getProvider
    requestURL=url;
    // Deadline covers headers, complete body download, and normalization, not just connection setup.
    const expired=new Promise((_,reject)=>{stop=()=>reject(combined.reason);combined.addEventListener('abort',stop,{once:true});timeout=setTimeout(()=>controller.abort(new DOMException('Provider deadline exceeded','TimeoutError')),deadlineMs);if(combined.aborted)stop()});
-   const work=(async()=>{const response=await fetcher(url,options);httpStatus=response.status;phase='reading the response';if(!response.ok){if([429,509].includes(response.status)){const retry=response.headers.get('Retry-After'),seconds=Number(retry);cooldowns.set(provider,Math.max(Date.now()+30000,Number.isFinite(seconds)?Date.now()+seconds*1000:Date.parse(retry)||0))}throw Error(`HTTP ${response.status}${response.statusText?' '+response.statusText:''}${[429,509].includes(response.status)?' — rate limited':''}${response.headers.get('Retry-After')?' · Retry-After: '+response.headers.get('Retry-After'):''}`)}const raw=await response.json();combined.throwIfAborted();if(raw.remark)throw Error(raw.remark.slice(0,160));phase='decoding geometry';const data=provider==='postpass'?normalizePostpass(raw):normalizeOSM(raw);phase='validating mapped holes';validateResult?.(data);if(performance.now()-start>=deadlineMs)throw new DOMException('Provider deadline exceeded','TimeoutError');return data})();
+   const work=(async()=>{const response=await fetcher(url,options);httpStatus=response.status;phase='reading the response';
+    // The editing API refuses a box of more than 50,000 nodes (a course inside a city): ask for it in quarters instead.
+    if(provider==='editing'&&stage!=='boundary'&&response.status===400){const raw=await editingQuarters(config.url,bbox,fetcher,options);httpStatus=200;combined.throwIfAborted();phase='decoding geometry';const data=normalizeOSM(raw);phase='validating mapped holes';validateResult?.(data);return data}
+    if(!response.ok){if([429,509].includes(response.status)){const retry=response.headers.get('Retry-After'),seconds=Number(retry);cooldowns.set(provider,Math.max(Date.now()+30000,Number.isFinite(seconds)?Date.now()+seconds*1000:Date.parse(retry)||0))}throw Error(`HTTP ${response.status}${response.statusText?' '+response.statusText:''}${[429,509].includes(response.status)?' — rate limited':''}${response.headers.get('Retry-After')?' · Retry-After: '+response.headers.get('Retry-After'):''}`)}const raw=await response.json();combined.throwIfAborted();if(raw.remark)throw Error(raw.remark.slice(0,160));phase='decoding geometry';const data=provider==='postpass'?normalizePostpass(raw):normalizeOSM(raw);phase='validating mapped holes';validateResult?.(data);if(performance.now()-start>=deadlineMs)throw new DOMException('Provider deadline exceeded','TimeoutError');return data})();
    const data=await Promise.race([work,expired]);publish('ok',`${data.elements.length} elements · browser direct`);return{...data,complete:provider==='editing'&&stage!=='boundary',diagnostics:{provider:config.name,transport:'browser-direct',previousAttempts:errors}};
   }catch(e){if(signal?.aborted)throw signal.reason;const message=sourceError(e,deadlineMs,phase);errors.push(`${config.name}: ${message}`);publish(e.name==='TimeoutError'?'timeout':'error',message)}finally{clearTimeout(timeout);if(stop)combined.removeEventListener('abort',stop);controller.abort()}
  }

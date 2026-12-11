@@ -47,3 +47,25 @@ test('tee scrapes keep 11 cm apart, found through the grid exactly as by compari
  const marks=createTeeDivots([tee(1,0),tee(2,40),tee(3,6)],[]);assert.ok(marks.length>20);
  for(let a=0;a<marks.length;a++)for(let b=a+1;b<marks.length;b++)assert.ok(Math.hypot(marks[a].x-marks[b].x,marks[a].z-marks[b].z)>=.11);
 });
+const {explainFailure,nearestPlayable,outlineFor}=await import('../src/game/load-failure.js');
+test('a course that cannot open is explained in plain words, and only a network failure offers a retry',()=>{
+ const none=explainFailure('MISSING_ROUTING: no mapped hole lines lie within this course boundary.');assert.match(none.title,/mapped this course.s holes/);assert.equal(none.retry,false);
+ const both=explainFailure('routing: Editing API: MISSING_ROUTING: no mapped hole lines lie within this course boundary. | Postpass: Timed out after 5 s');assert.match(both.title,/mapped this course.s holes/,'what the loader really throws: the code sits behind the server names');assert.equal(both.retry,false);
+ const pin=explainFailure('LOCATION_ONLY: this entry is a mapped point, not a course boundary.');assert.match(pin.title,/pin/);assert.equal(pin.retry,false);
+ const net=explainFailure('routing: Editing API: Timed out after 5 s while connecting | Postpass: HTTP 502');assert.match(net.title,/did not answer/);assert.equal(net.retry,true);
+ for(const m of ['MISSING_ROUTING: x','LOCATION_ONLY: x','AMBIGUOUS_ROUTING: x','routing: Postpass: HTTP 500'])assert.doesNotMatch(explainFailure(m).title+explainFailure(m).why,/ROUTING|LOCATION_ONLY|HTTP|Postpass/,'no codes or server names in what the player reads');
+});
+test('a failed course offers the nearest course known to have holes; a point entry opens the outline it sits in',()=>{
+ const index=[{id:'way/1',name:'No Holes GC',center:{lat:40,lon:-73}},{id:'way/2',name:'Far Links',m:18,center:{lat:41,lon:-73}},{id:'way/3',name:'Near Links',m:18,center:{lat:40.05,lon:-73}},{id:'node/9',name:'Pin',m:18,center:{lat:40.001,lon:-73},source:{type:'node'}}];
+ const near=nearestPlayable(index,index[0].center,'way/1');assert.equal(near.course.id,'way/3');assert.ok(near.km>5&&near.km<6);
+ assert.equal(nearestPlayable(index,null,'way/1'),null);
+ assert.equal(outlineFor(index,{id:'node/7',center:{lat:40.004,lon:-73}}).id,'way/1');assert.equal(outlineFor(index,{id:'node/7',center:{lat:42,lon:-73}}),null);
+});
+const {editingQuarters}=await import('../src/game/data-sources.js');
+test('a box the editing API refuses is fetched in quarters and joined without duplicates',async()=>{
+ const calls=[];const fetcher=async url=>{const b=new URL(url).searchParams.get('bbox').split(',').map(Number);calls.push(b);
+  if(b[2]-b[0]>.6)return{ok:false,status:400};   // only the whole box is too big
+  return{ok:true,status:200,json:async()=>({version:.6,elements:[{type:'way',id:1,nodes:[1,2]},{type:'node',id:Math.round(b[0]*100+b[1]*10)}]})}};
+ const raw=await editingQuarters('https://x',[0,0,1,1],fetcher,{});
+ assert.equal(calls.length,4);assert.equal(raw.elements.filter(e=>e.type==='way').length,1,'the way every quarter returned is kept once');assert.equal(raw.elements.filter(e=>e.type==='node').length,4);
+});

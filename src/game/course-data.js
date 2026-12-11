@@ -37,7 +37,7 @@ export function parseRouting(item,data){const facility=data.elements.find(x=>x.i
  // mapped lines into courses by the name the map gives them, else by the walk from each green to the next tee. One
  // mapped course is played, the best of them; two are never merged, and the note says what else is there.
  if(!numbered.every(Boolean)&&(new Set(raw.map(x=>x.tags.ref)).size!==raw.length||raw.some(x=>!/^\d+$/.test(x.tags.ref||'')))){
-  const courses=findRoutings(raw,item.name||''),big=courses.filter(c=>c.holes.length>=9);
+  const courses=findRoutings(raw,[item.prefer,item.name].filter(Boolean).join(' ')),big=courses.filter(c=>c.holes.length>=9);
   if(courses.length){const pick=courses[0],label=pick.name||pick.holes.length+'-hole course, '+pick.yards.toLocaleString('en-US')+' yd';raw=pick.holes;
    const others=courses.slice(1).filter((c,i,all)=>c.holes.length>=3&&(!c.name||all.findIndex(o=>o.name===c.name)===i)),missing=pick.complete?'':' Not every hole of it is mapped: '+pick.holes.map(h=>h.tags.ref).join(', ')+'.';
    if(big.length>1||!pick.name)routingName=item.name+' · '+label;
