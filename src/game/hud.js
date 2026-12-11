@@ -28,6 +28,7 @@ let state = {
   restartDisabled: true,
   advice: "",
   lastShot: null,
+  share: null,
   toast: null,
   loading: null,
   build: null,

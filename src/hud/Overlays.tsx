@@ -97,6 +97,27 @@ export function TouchSwing() {
   )
 }
 
+/** After a shot worth telling, offer it as a post: the line, and a link that opens this hole for whoever reads it. */
+export function ShareShot() {
+  const h = useHud()
+  if (h.mode !== "play" || h.loading || h.build || h.freeHelp || h.swing.metering || !h.share) return null
+  return (
+    <Card
+      glass
+      size="sm"
+      className="pointer-events-auto fixed bottom-36 left-1/2 w-72 max-w-[calc(100vw-2rem)] -translate-x-1/2 gap-1.5 px-4 py-2.5 text-center text-sm sm:top-4 sm:bottom-auto"
+    >
+      <span className="text-muted-foreground">{h.share.text}</span>
+      <a href={h.share.href} target="_blank" rel="noopener" className="font-medium underline underline-offset-4" data-share>
+        Post it on X
+      </a>
+      <a href="https://x.com/intent/follow?screen_name=kevinschaich" target="_blank" rel="noopener" className="text-xs text-muted-foreground underline-offset-4 hover:underline">
+        new holes: @kevinschaich
+      </a>
+    </Card>
+  )
+}
+
 /** Things pinned to the 3D view. The game positions them every frame (by id), so React only fills them. */
 export function SceneMarkers() {
   const h = useHud()

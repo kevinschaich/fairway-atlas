@@ -35,6 +35,7 @@ import {
   joinRings,
 } from "./course-data.js";
 import { CourseRenderer } from "./renderer.js";
+import { postURL, shareLine, shareLink } from "./share-line.js";
 import {
   clubs,
   makeWorld,
@@ -1088,6 +1089,17 @@ function render() {
       },
     },
     timings: `Map ${timings.map.toFixed(0)} ms · Terrain ${timings.terrain.toFixed(0)} ms · First view ${timings.playable.toFixed(0)} ms`,
+    share: (() => {
+      const text = shareLine({
+        name: course.id === "pebble" ? "Pebble Beach" : course.name,
+        hole: hole.number,
+        strokes: round.strokes,
+        complete: round.complete,
+        last: round.shots?.at(-1),
+        toPin,
+      });
+      return text ? { text, href: postURL(text, shareLink(location.href, course.id, hole.number)) } : null;
+    })(),
     lastShot: round.last
       ? {
           carry: Math.round(round.last.carry / YARD),
