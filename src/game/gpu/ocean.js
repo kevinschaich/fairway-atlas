@@ -112,7 +112,7 @@ fn surfF(xz:vec2f,t:f32,land:f32)->Surf{var o:Surf;o.h=0.;o.push=vec2f(0);o.cres
 fn tnF(uv:vec2f,fq:f32,fpm:f32)->vec4f{return tnd(uv,max(log2(fpm*fq*512.),0.));}
 fn ggx(nh:f32,a:f32)->f32{let a2=a*a;let d=nh*nh*(a2-1.)+1.;return a2/(PI*d*d);}
 @fragment fn fs(v:VO)->@location(0) vec4f{
- let xz=v.base;let d=distance(v.wp,F.camPos.xyz);
+ let xz=v.base;let dry=F.skyZenith.x>.5&&surfMask(xz).b<.3;   /* a pond is drawn only over mapped water: lower ground elsewhere on the course stays dry (discarded at the end: texture taps need uniform control flow) */let d=distance(v.wp,F.camPos.xyz);
  let f0=1.-smoothstep(2500.,9000.,d);let f1=1.-smoothstep(250.,900.,d);
  let a=textureSample(s0,linSamp,xz/OPB[0].x);let b=textureSample(s1,linSamp,xz/OPB[0].y);
  let da=textureSample(d0,linSamp,xz/OPB[0].x);let db=textureSample(d1,linSamp,xz/OPB[0].y);
@@ -174,5 +174,6 @@ fn ggx(nh:f32,a:f32)->f32{let a2=a*a;let d=nh*nh*(a2-1.)+1.;return a2/(PI*d*d);}
  let thin=1.-foam;let foamC=(F.sunColor.rgb*max(dot(n,s),0.)*.8*sh+amb*.8)*mix(vec3f(.95,.97,.98),vec3f(.6,.8,.8),thin*.5);
  c=mix(c,foamC,foam*.9);
  if(i32(F.skyHorizon.z+.5)==25){return vec4f(mix(c,vec3f(3.,0.,3.),ssrHit*.6),1.);}   /* 25: water pixels with a screen-space reflection hit */
+ if(dry){discard;}
  return vec4f(fogApply(c,v.wp),1.);}
 `;
