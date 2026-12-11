@@ -39,8 +39,13 @@ fn groundAlbedoStatic(xz:vec2f,sm:vec4f,fpm:f32)->vec3f{let uv=boxUV(xz);var bas
  let inSat=F.satBox.w*step(0.,min(su.x,su.y))*step(max(su.x,su.y),1.)*smoothstep(.0015,.006,sl);let bl=dot(base,vec3f(.3,.5,.2));let photo=mix(base*(sl/max(bl,.01)),s,.5);
  base=mix(base,photo,F.extra.x*inSat*(1.-.9*smoothstep(.2,.3,sm.a)));  // aerial mow tracks read as contour rings on greens
  if(k==2.||k==4.||k==3.){base*=.96+.08*tn(xz*.014).b;}
- // wet beach: land within a few metres of the sea is darker and glossier-looking
- {let wb=smoothstep(.55,.95,textureSampleLevel(reliefMap,linSamp,boxUV(xz),0.).b);if(wb>0.){base*=mix(1.,.6,wb*(1.-seabedDrop(xz)/5.));}}   // seabedDrop reads 16 height texels: only near the shore
+ // Where there is no aerial photo (everywhere outside the US) mown turf has only its painted colour, which is about a third
+ // darker than the photo makes the same turf: lift it to match, through the smooth short-turf mask so no edge shows.
+ base*=1.+.35*sm.r*(1.-F.extra.x*inSat/.72);
+ // wet beach: land right at the waterline is darker and glossier-looking. reliefMap.b is the fraction of land around the
+ // point: it is 1 on all ground more than a couple of metres from water, so the darkening must fade out as it reaches 1
+ // (it used to grow with it, which darkened every fairway, tee and green on the course by 40%).
+ {let wet=1.-smoothstep(.9,1.,textureSampleLevel(reliefMap,linSamp,boxUV(xz),0.).b);if(wet>0.){base*=mix(1.,.6,wet*(1.-seabedDrop(xz)/5.));}}   // seabedDrop reads 16 height texels: only near the shore
  // static grain (value noise, 2.4-430 m): multiplicative, so it is baked with the rest of the static stack
  {var gl=0.;if(fpm<0.){gl=log2(max(length(gDX)+length(gDY),1e-6)*.5*1024.*.41);}else{gl=log2(max(fpm,1e-6)*1024.*.41);}
   let n1=tn(xz*.0023);let n2=tn(xz*.037);let n3=tnd(xz*.41,clamp(gl,0.,9.));base*=1.+(n1.r-.5)*.16+(n2.g-.5)*.07+(n3.a-.5)*.06;}
