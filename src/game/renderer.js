@@ -25,7 +25,7 @@ import {courseGroundGeometry} from './landscape-mesh.js';
 import {addBuildings} from './landscape-buildings.js';
 import {paintInferredSea} from './coast.js';
 import {createTeeDivots} from './tee-divots.js';
-import {waterLevel} from './water-level.js';import {GAME_NAME} from './brand.js';import {createGolfBall,updateBallMaterial} from './golf-ball.js';import {createFlagstick} from './flagstick.js';import {createTeeDressing,createSwingDivot} from './tee-dressing.js';import {createPuttGrid} from './putt-grid.js';import {sandSurfaceFn} from './gpu/lip.js';
+import {waterLevel,isPond} from './water-level.js';import {GAME_NAME} from './brand.js';import {createGolfBall,updateBallMaterial} from './golf-ball.js';import {createFlagstick} from './flagstick.js';import {createTeeDressing,createSwingDivot} from './tee-dressing.js';import {createPuttGrid} from './putt-grid.js';import {sandSurfaceFn} from './gpu/lip.js';
 import {lonLatToTile,tileToLonLat,sampleTerrain} from './terrain.js';
 import {Vec3,Quat,MathUtils,Node,Group,Mesh,Line,LineSegments,Scene,Camera,Material,Texture,Geometry,OrbitControls,sphereGeometry,ringGeometry,cylinderGeometry,planeGeometry} from './core/index.js';
 
@@ -103,7 +103,7 @@ export class CourseRenderer {
   const geo=courseGroundGeometry(world,this.terrainBox,courseView);if(!courseView){geo.userData.bake={box:{...this.terrainBox},N:BUDGET.heightBake(this.terrainBox.size)};world.__ground=(x,z)=>visibleGroundHeight(geo,x,z);}else world.__ground=null;   /* mirrors backend.bakeHeight; physics uses the drawn ground */mark('groundGeometry');
   this.terrain=new Mesh(geo,new Material({kind:'ground',map:texture}));this.group.add(this.terrain);
   this.mappingMesh=new Mesh(geo,new Material({kind:'unlit',transparent:true,opacity:0,depthWrite:false}));this.mappingMesh.position.y=.08;this.mappingMesh.visible=false;this.group.add(this.mappingMesh);
-  this.water={level:waterLevel(world,this.terrainBox)};mark('water');this.addFlag();this.setBall(world.tee);this.surfacesReady=true;
+  this.water={level:waterLevel(world,this.terrainBox),pond:isPond(world)};mark('water');this.addFlag();this.setBall(world.tee);this.surfacesReady=true;
   setTimeout(()=>{if(this.generation!==generation)return;this.effectGroup('buildings',()=>addBuildings(this));this.onDetail?.()},0);
  }
  showOverview(item,signal,onStage){
