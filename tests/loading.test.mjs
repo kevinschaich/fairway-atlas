@@ -35,3 +35,14 @@ test('failure diagnostics distinguish response-body timeouts and exposed HTTP st
  const rows=[];await requestProviders(item,'boundary',{order,deadlineMs:20,onAttempt:r=>rows.push(r),fetcher:async()=>rows.length?Response.json({features:[]}):{ok:true,status:200,json:()=>new Promise(()=>{})}});
  assert.match(rows[0].message,/20 ms while reading the response/);assert.equal(rows[0].httpStatus,200);assert.match(rows[0].url,/openstreetmap/);
 });
+
+import {splitCourses} from '../src/game/course-data.js';
+{
+ const square={type:'way',id:1,geometry:[{lon:0,lat:0},{lon:1,lat:0},{lon:1,lat:1},{lon:0,lat:1},{lon:0,lat:0}]},item={id:'way/1',name:'Club',source:{type:'way',id:1}};
+ // hole n of course c runs east along its own row; the next tee is 0.0002° past the green
+ const hole=(id,ref,lat,from,tags={})=>({type:'way',id,tags:{golf:'hole',ref:String(ref),...tags},geometry:[{lon:from,lat},{lon:from+.003,lat}]});
+ const row=(base,count,lat,tags)=>Array.from({length:count},(_,i)=>hole(base+i,i+1,lat,.1+i*.0032,tags));
+ test('two named courses in one boundary: the larger complete one is selected, never a merge',()=>{const c=parseRouting(item,{elements:[square,...row(100,18,.2,{'golf:course:name':'Main'}),...row(200,9,.6,{'golf:course:name':'Par 3'})]});assert.equal(c.holes.length,18);assert.ok(c.holes.every(h=>h.id>=100&&h.id<118));assert.match(c.name,/Main/);assert.match(c.routingNote,/Par 3 \(9 holes\)/)});
+ test('two unnamed courses are separated by walking green to next tee; the longer is selected',()=>{const long=row(100,18,.2).map(h=>({...h,geometry:[h.geometry[0],{lon:h.geometry[1].lon+.0001,lat:.2}]}));const c=parseRouting(item,{elements:[square,...long,...row(200,18,.6)]});assert.deepEqual(c.holes.map(h=>h.id),long.map(h=>h.id));assert.match(c.routingNote,/longest complete mapped routing/)});
+ test('duplicate numbers that cannot be separated are still rejected',()=>{assert.throws(()=>parseRouting(item,{elements:[square,...row(100,18,.2),hole(300,4,.2,.1+3*.0032)]}),/AMBIGUOUS_ROUTING/);assert.throws(()=>parseRouting(item,{elements:[square,...row(100,18,.2,{'golf:course:name':'Main'}),...row(200,9,.6)]}),/AMBIGUOUS_ROUTING/);assert.deepEqual(splitCourses([...row(100,3,.2),...row(200,3,.2)]),[])});
+}

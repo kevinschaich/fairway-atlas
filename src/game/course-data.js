@@ -15,6 +15,23 @@ export function featuresFrom(elements){
  rings.forEach((g,i)=>{if(g.length<2)return;const first=g[0],last=g.at(-1);result.push({id:e.type+'/'+e.id+(rings.length>1?'/'+i:''),kind:t.building?'building':t.natural==='water'||['water_hazard','lateral_water_hazard'].includes(t.golf)?'water':t.golf||t.natural||(t.landuse==='forest'?'wood':'rough'),coords:g.map(p=>[p.lon,p.lat]),holes:inner.filter(r=>pointIn(r[0],g.map(p=>[p.lon,p.lat]))),closed:g.length>=4&&first.lon===last.lon&&first.lat===last.lat,source:'OpenStreetMap',evidence:'observed',tags:t})});
  }return result;
 }
+const routeMetres=g=>{let d=0;for(let i=1;i<g.length;i++)d+=Math.hypot((g[i].lon-g[i-1].lon)*Math.cos(g[i].lat*Math.PI/180)*111320,(g[i].lat-g[i-1].lat)*111320);return d};
+const completeCourse=holes=>{const n=holes.map(h=>+h.tags.ref);return holes.length>0&&new Set(n).size===holes.length&&Math.min(...n)===1&&Math.max(...n)===holes.length};
+// Returns every complete, uniquely numbered course among hole lines that reuse
+// numbers: [{name,holes}]. Empty when the lines cannot be separated safely.
+export function splitCourses(raw){
+ if(raw.every(x=>x.tags['golf:course:name'])){const byName=new Map();for(const x of raw){const k=x.tags['golf:course:name'];if(!byName.has(k))byName.set(k,[]);byName.get(k).push(x)}return [...byName].filter(([,holes])=>completeCourse(holes)).map(([name,holes])=>({name,holes}))}
+ if(raw.some(x=>x.tags['golf:course:name']))return [];
+ const byRef=new Map();for(const x of raw){const k=+x.tags.ref;if(!byRef.has(k))byRef.set(k,[]);byRef.get(k).push(x)}
+ const count=byRef.get(1)?.length||0,total=byRef.size;if(count<2||count>3||total<9||[...byRef].some(([k,v])=>v.length!==count||k<1||k>total))return [];
+ const gap=(a,b)=>routeMetres([a.geometry.at(-1),b.geometry[0]]),orders=count===2?[[0,1],[1,0]]:[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+ const chains=byRef.get(1).map(h=>[h]);
+ for(let n=2;n<=total;n++){const next=byRef.get(n),costs=orders.map(o=>o.reduce((s,j,i)=>s+gap(chains[i].at(-1),next[j]),0)).map((c,i)=>[c,i]).sort((a,b)=>a[0]-b[0]);
+  // A walk to the next tee is short. If two pairings are nearly as good, the map does not say which is right.
+  if(costs[0][0]>.8*costs[1][0])return [];
+  orders[costs[0][1]].forEach((j,i)=>chains[i].push(next[j]))}
+ return chains.map(holes=>({name:'',holes}));
+}
 export function parseRouting(item,data){const facility=data.elements.find(x=>x.id===item.source.id&&x.type===item.source.type),boundary=joinRings(facility||{});if(!boundary.length)throw Error('MISSING_BOUNDARY: this OSM facility has no closed course boundary. Geometry has not been invented.');let raw=data.elements.filter(x=>x.tags?.golf==='hole'&&x.geometry?.length>1&&(boundary.some(r=>pointIn([x.geometry[0].lon,x.geometry[0].lat],r))||x.geometry.filter(p=>boundary.some(r=>pointIn([p.lon,p.lat],r))).length>x.geometry.length/2));
  if(!raw.length)throw Error('MISSING_ROUTING: no mapped hole lines lie within this course boundary.');
  let routingNote='',routingName=item.name;
@@ -26,6 +43,14 @@ export function parseRouting(item,data){const facility=data.elements.find(x=>x.i
   const complete=[...groups].filter(([total,holes])=>total>0&&total<=72&&holes.length===total&&new Set(holes.map(h=>+h.tags.ref)).size===total&&holes.every(h=>+h.tags.ref>=1&&+h.tags.ref<=total)).sort((a,b)=>b[0]-a[0]);
   if(!complete.length)throw Error('AMBIGUOUS_ROUTING: hole/total labels exist, but no complete uniquely numbered course was found.');
   const [total,selected]=complete[0];raw=selected;routingName=item.name+' · '+total+'-hole course';routingNote='Using the complete '+total+'-hole routing.'+(groups.size>1?' Other mapped routings: '+[...groups.keys()].filter(n=>n!==total).sort((a,b)=>b-a).join(', ')+' holes.':'');
+ }
+ // Several courses can share one boundary and reuse hole numbers (Augusta
+ // National and its Par 3 Course). Mappers name each with golf:course:name;
+ // where they have not, each hole's last point (the green) leads to the next
+ // tee of its own course. Select one complete mapped course; never merge two.
+ if(!numbered.every(Boolean)&&raw.every(x=>/^\d+$/.test(x.tags.ref||''))&&new Set(raw.map(x=>x.tags.ref)).size!==raw.length){
+  const courses=splitCourses(raw).map(c=>({...c,yards:Math.round(c.holes.reduce((s,h)=>s+routeMetres(h.geometry),0)/.9144)})).sort((a,b)=>b.holes.length-a.holes.length||b.yards-a.yards);
+  if(courses.length){const pick=courses[0],label=pick.name||pick.holes.length+'-hole course, '+pick.yards.toLocaleString('en-US')+' yd';raw=pick.holes;routingName=item.name+' · '+label;routingNote='Using '+(pick.name?'the mapped course "'+pick.name+'"':'the longest complete mapped routing')+' ('+pick.holes.length+' holes).'+(courses.length>1?' Also mapped inside this boundary: '+courses.slice(1).map(c=>(c.name||'unnamed course')+' ('+c.holes.length+' holes)').join(', ')+'.':'')}
  }
  const refs=raw.map(x=>x.tags.ref);if(new Set(refs).size!==refs.length||refs.some(r=>!/^\d+$/.test(r||'')))throw Error('AMBIGUOUS_ROUTING: duplicate or unsupported hole numbers ('+[...new Set(refs)].slice(0,12).join(', ')+'). Select a specific course boundary.');
  const holes=raw.map(x=>({id:x.id,number:+x.tags.ref,par:['3','4','5','6'].includes(x.tags.par)?+x.tags.par:null,route:x.geometry.map(p=>[p.lon,p.lat]),tags:x.tags})).map(withEstimatedPar).sort((a,b)=>a.number-b.number);
