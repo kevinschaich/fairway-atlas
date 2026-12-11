@@ -6,7 +6,7 @@ struct Frame{
  camPos:vec4f,      // xyz, w=time (s)
  sunDir:vec4f,      // xyz toward sun, w=exposure
  sunColor:vec4f,    // rgb radiance, w=haze
- skyZenith:vec4f, skyHorizon:vec4f,
+ skyZenith:vec4f, skyHorizon:vec4f,   // skyZenith.x: 1 = the water is a pond (inland, calm, mapped extent only), 0 = sea
  box:vec4f,         // terrain box x,z,size, water level
  res:vec4f,         // w,h,1/w,1/h
  wind:vec4f,        // dir.xy, strength, gust
@@ -156,7 +156,8 @@ fn roughMottle(xz:vec2f,fp:f32)->f32{if(pk(19u)){return 1.;}let n=f32(textureDim
  return 1.+.44*(a-.5)+.34*(g-.5);}
 fn groundAO(xz:vec2f)->vec2f{return cubicTex(aoMap,boxUV(xz)).rg;}
 // seabed: ground that is mapped as water or sits at sea level is pushed down so the ocean surface covers it cleanly
-fn seabedDrop(xz:vec2f)->f32{let w=max(smoothstep(.35,.65,surfMask(xz).b),1.-smoothstep(F.box.w+.2,F.box.w+.9,groundH0(xz)));return w*5.;}
+fn seabedDrop(xz:vec2f)->f32{let m=smoothstep(.35,.65,surfMask(xz).b);if(F.skyZenith.x>.5){return m*5.;}   /* a pond is only where it is mapped: low ground beside it stays ground */
+ let w=max(m,1.-smoothstep(F.box.w+.2,F.box.w+.9,groundH0(xz)));return w*5.;}
 fn groundH(xz:vec2f)->f32{return groundH0(xz)+reliefAt(xz);}
 // raw terrain from the baked height map (no course micro-relief), cubic B-spline over 4x4 texels
 fn hL(i:vec2i,m:i32)->f32{return textureLoad(heightMap,clamp(i,vec2i(0),vec2i(m)),0).r;}

@@ -84,13 +84,13 @@ fn dispAt(xz:vec2f,d:f32)->vec4f{let a=textureSampleLevel(d0,linSamp,xz/OPB[0].x
   if(out){o.pos=vec4f(0.,0.,-2.,1.);return o;}}let corner=array<vec2u,6>(vec2u(0,0),vec2u(1,0),vec2u(0,1),vec2u(0,1),vec2u(1,0),vec2u(1,1))[c];
  let seg=qs0+corner.x;let ring=qr0+corner.y;let r=ringR(f32(ring));let an=f32(seg)/f32(SEGS)*6.2831853;
  let cam=floor(F.camPos.xz/2.)*2.;let xz=cam+vec2f(cos(an),sin(an))*r;
- let d=distance(xz,F.camPos.xz);let lnd=landAt(xz);let D=dispAt(xz,d)*vec4f(1.-lnd*.8,1.-lnd*.8,1.-lnd*.8,1.);let sf=surf(xz,OPB[0].w);
+ let d=distance(xz,F.camPos.xz);let lnd=landAt(xz);let calm=1.-F.skyZenith.x*.94;let D=dispAt(xz,d)*vec4f(vec3f(1.-lnd*.8)*calm,1.);   /* pond: ripples, not swell */let sf=surf(xz,OPB[0].w);
  let p=vec3f(xz.x+D.x+sf.push.x,F.box.w+D.y+sf.h,xz.y+D.z+sf.push.y);o.pos=F.viewProj*vec4f(p,1.);o.wp=p;o.base=xz;o.h=D.y;return o;}
 // ---- surf: shoaling breakers driven by distance to shore (baked land fraction in reliefMap.b)
 fn landAt(xz:vec2f)->f32{let u=boxUV(xz);if(any(u<vec2f(0.))||any(u>vec2f(1.))){return 0.;}return textureSampleLevel(reliefMap,linSamp,u,0.).b;}
 struct Surf{h:f32,push:vec2f,crest:f32,broken:f32}
 fn surf(xz:vec2f,t:f32)->Surf{var o:Surf;o.h=0.;o.push=vec2f(0);o.crest=0.;o.broken=0.;
- let land=landAt(xz);if(land<.02||land>.995){return o;}
+ let land=landAt(xz);if(land<.02||land>.995||F.skyZenith.x>.5){return o;}   /* no breakers on a pond */
  let sd=(1.-land)*34.;let e=3.;let g=vec2f(landAt(xz+vec2f(e,0.))-landAt(xz-vec2f(e,0.)),landAt(xz+vec2f(0.,e))-landAt(xz-vec2f(0.,e)));
  let toShore=select(vec2f(0.),normalize(g),dot(g,g)>1e-8);
  let wob=tn(xz*.03+t*vec2f(.004,.002)).r*6.;let u=fract((sd+wob)/11.+t*.09);
@@ -102,7 +102,7 @@ fn surf(xz:vec2f,t:f32)->Surf{var o:Surf;o.h=0.;o.push=vec2f(0);o.crest=0.;o.bro
  o.h=A*hump;o.push=toShore*A*.55*hump*hump*collapse;      // crest leans / throws forward
  o.crest=smoothstep(.75,.95,hump)*grow*collapse;o.broken=(1.-collapse)*grow;return o;}
 // fragment-side surf: height, crest and whitewater only (the shoreward push needs the land gradient: 4 more taps, vertex only)
-fn surfF(xz:vec2f,t:f32,land:f32)->Surf{var o:Surf;o.h=0.;o.push=vec2f(0);o.crest=0.;o.broken=0.;if(land<.02||land>.995){return o;}
+fn surfF(xz:vec2f,t:f32,land:f32)->Surf{var o:Surf;o.h=0.;o.push=vec2f(0);o.crest=0.;o.broken=0.;if(land<.02||land>.995||F.skyZenith.x>.5){return o;}
  let sd=(1.-land)*34.;let wob=tn(xz*.03+t*vec2f(.004,.002)).r*6.;let u=fract((sd+wob)/11.+t*.09);
  let grow=smoothstep(30.,8.,sd);let collapse=smoothstep(2.,7.,sd);let A=1.35*grow*mix(.35,1.,collapse)*(.8+.4*tn(xz*.011).g);
  let back=pow(1.-u,2.4);let face=1.-smoothstep(.9,1.,u);let hump=back*face;
@@ -112,14 +112,14 @@ fn surfF(xz:vec2f,t:f32,land:f32)->Surf{var o:Surf;o.h=0.;o.push=vec2f(0);o.cres
 fn tnF(uv:vec2f,fq:f32,fpm:f32)->vec4f{return tnd(uv,max(log2(fpm*fq*512.),0.));}
 fn ggx(nh:f32,a:f32)->f32{let a2=a*a;let d=nh*nh*(a2-1.)+1.;return a2/(PI*d*d);}
 @fragment fn fs(v:VO)->@location(0) vec4f{
- let xz=v.base;let d=distance(v.wp,F.camPos.xyz);
+ let xz=v.base;let dry=F.skyZenith.x>.5&&surfMask(xz).b<.3;   /* a pond is drawn only over mapped water: lower ground elsewhere on the course stays dry (discarded at the end: texture taps need uniform control flow) */let d=distance(v.wp,F.camPos.xyz);
  let f0=1.-smoothstep(2500.,9000.,d);let f1=1.-smoothstep(250.,900.,d);
  let a=textureSample(s0,linSamp,xz/OPB[0].x);let b=textureSample(s1,linSamp,xz/OPB[0].y);
  let da=textureSample(d0,linSamp,xz/OPB[0].x);let db=textureSample(d1,linSamp,xz/OPB[0].y);
  // capillary ripples up close (animated noise normals) on top of the two FFT cascades
  let fpm=d*F.res.w/sqrt(max(abs(normalize(F.camPos.xyz-v.wp).y),.02));   // pixel footprint on the water (m)
  let f2=1.-smoothstep(15.,80.,d);var rp=vec2f(0.);if(f2>0.){rp=(tnF(xz*.9+OPB[0].w*vec2f(.07,.05),.9,fpm).rg+tnF(xz*1.7-OPB[0].w*vec2f(.05,.09),1.7,fpm).ba-1.)*.18*f2;}
- let sl=a.xy*f0+b.xy*f1+rp;
+ let pond=F.skyZenith.x;let sl=(a.xy*f0+b.xy*f1)*(1.-pond*.9)+rp*(1.-pond*.5);
  let land0=landAt(xz);let sfc=surfF(xz,OPB[0].w,land0);let ee=.6;var hx=0.;var hz=0.;
  if(land0>=.01&&land0<=.997){hx=surfF(xz+vec2f(ee,0.),OPB[0].w,landAt(xz+vec2f(ee,0.))).h-surfF(xz-vec2f(ee,0.),OPB[0].w,landAt(xz-vec2f(ee,0.))).h;hz=surfF(xz+vec2f(0.,ee),OPB[0].w,landAt(xz+vec2f(0.,ee))).h-surfF(xz-vec2f(0.,ee),OPB[0].w,landAt(xz-vec2f(0.,ee))).h;}   // open sea: no breakers, no surf slope
  let dmp=1.-land0*.8;
@@ -145,7 +145,7 @@ fn ggx(nh:f32,a:f32)->f32{let a2=a*a;let d=nh*nh*(a2-1.)+1.;return a2/(PI*d*d);}
  // light through the thin lip of a steepening wave
  let lipGlow=sfc.crest*(1.-sfc.broken);
  let foamTex=smoothstep(.25,.7,tnF(xz*.35+OPB[0].w*vec2f(.02,.01),.35,fpm).a*.5+tnF(xz*1.3+OPB[0].w*.03,1.3,fpm).r*.3+tnF(xz*4.1,4.1,fpm).g*.2);   // lacy foam, not flat paint
- let foam=clamp(max(foamCrest,foamShore)*mix(.35,1.,foamTex),0.,1.);
+ let foam=clamp(max(foamCrest,foamShore)*mix(.35,1.,foamTex),0.,1.)*(1.-pond);   // a pond has no surf and no whitecaps
  // reflection: sky (with the sun disc handled by GGX below)
  let R=reflect(-vd,n);let Rs=normalize(vec3f(R.x,max(R.y,.015),R.z));
  var refl=skyColor(Rs);if(!pk(4u)){refl=clouds(Rs,refl);}   // the cloud deck mirrors in the swell (while Clouds is on)
@@ -174,5 +174,6 @@ fn ggx(nh:f32,a:f32)->f32{let a2=a*a;let d=nh*nh*(a2-1.)+1.;return a2/(PI*d*d);}
  let thin=1.-foam;let foamC=(F.sunColor.rgb*max(dot(n,s),0.)*.8*sh+amb*.8)*mix(vec3f(.95,.97,.98),vec3f(.6,.8,.8),thin*.5);
  c=mix(c,foamC,foam*.9);
  if(i32(F.skyHorizon.z+.5)==25){return vec4f(mix(c,vec3f(3.,0.,3.),ssrHit*.6),1.);}   /* 25: water pixels with a screen-space reflection hit */
+ if(dry){discard;}
  return vec4f(fogApply(c,v.wp),1.);}
 `;

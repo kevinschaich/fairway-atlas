@@ -536,8 +536,11 @@ function crossfade() {
     );
   } catch {}
 }
-async function loadCourse(id, n = 1, { fromLink = false } = {}) {
+async function loadCourse(id, n = 1, { fromLink = false, toTee = false } = {}) {
   if (busy && !loadingCourse) return;
+  // A link that names a hole is an invitation to play it: once the course is built, stand on that tee
+  // instead of staying on the course map the build shows meanwhile.
+  const playAfter = toTee && mode === "play";
   const prefs = !fromLink && saved.last?.course === id && saved.last?.hole === n ? { ...saved.last } : null;
   pendingRefresh = null;
   autoPowerOnTerrain = !prefs;
@@ -670,6 +673,7 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
     linkAtTee = fromLink;
     imagery = null;
     imageryToken++;
+    if (playAfter) mode = "play";
     renderer.planInGame = mode === "play";
     crossfade();
     renderer.load(world, (mode === "map" || !world.terrainReady) && !renderer.planInGame);
@@ -878,9 +882,6 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
     if (sequence === loadSequence && course.id === d.id) {
       course.canopy = d.canopy;
       world.canopy = d.canopy;
-      renderer.addTrees();
-      renderer.turfWorker?.postMessage({ type: "cover", canopy: d.canopy, focus: renderer.grassOrigin || world.tee });
-      renderer.setupLighting();
     }
   };
   const results = await Promise.allSettled([detail(), terrain(), contextTerrain(), scenery(), canopy()]);
@@ -2042,12 +2043,12 @@ const initialLink = readShareState(location.href);
 await loadCourse(
   initialLink.course || (initialLink.hasRoute ? "pebble" : saved.last?.course) || "pebble",
   initialLink.hole || (initialLink.hasRoute ? 1 : saved.last?.hole) || 7,
-  { fromLink: initialLink.hasRoute },
+  { fromLink: initialLink.hasRoute, toTee: !!initialLink.hole },
 );
 window.addEventListener("popstate", () => {
   const link = readShareState(location.href);
   sceneSettings.applyURL();
-  if (link.hasRoute) loadCourse(link.course || "pebble", link.hole || 1, { fromLink: true });
+  if (link.hasRoute) loadCourse(link.course || "pebble", link.hole || 1, { fromLink: true, toTee: !!link.hole });
 });
 
 // Performance overlay: press ` (backquote) to toggle. Real frame rate from rAF spacing, CPU time per
