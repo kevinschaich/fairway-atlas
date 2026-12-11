@@ -5,7 +5,7 @@ const E=await import('../src/game/core/index.js');
 const {Vec3,Quat,Mat4,Color,Camera,Scene,Group,Mesh,Line,InstancedMesh,Material,Geometry,f32,CatmullRom3,Shape,Path}=E;
 const {Terrain,CM_N,CM_L,CM_T0,LEAF}=await import('../src/game/gpu/terrain.js');
 const {addBuildings}=await import('../src/game/landscape-buildings.js');
-const {waterLevel}=await import('../src/game/water-level.js');
+const {waterLevel,isPond}=await import('../src/game/water-level.js');
 const {createClub}=await import('../src/game/club-models.js');
 const {clubs}=await import('../src/game/engine.js');
 const near=(a,b,e=1e-9)=>Math.abs(a-b)<=e;
@@ -140,6 +140,15 @@ test('water level: sea level on the coast, the prominent pond inland, none witho
  const tee={x:0,z:0},box={x:-500,z:-500,size:1000};assert.equal(waterLevel({features:[],tee},box),undefined);
  assert.equal(waterLevel({features:[{id:'coast-water-1',kind:'water',closed:true,points:[[0,0],[10,0],[10,10]]}],tee},box),.65);
  const pond={id:'p',kind:'water',closed:true,points:[[20,20],[60,20],[60,60],[20,60],[20,20]],tags:{}};const lvl=waterLevel({features:[pond],tee,elevation:()=>12},box);assert.ok(near(lvl,12.12,1e-9),'pond level: lower-quartile shore height + 12 cm');
+ {const green={id:'g',kind:'green',closed:true,points:[[30,30],[50,30],[50,50],[30,50]]},far={id:'f',kind:'green',closed:true,points:[[300,300],[320,300],[320,320]]};
+  const elevation=(x,z)=>x>25&&x<55&&z>25&&z<55?11.9:x>250?3:12;   // an island green that the source terrain puts below the shore; a far green much lower still
+  assert.ok(near(waterLevel({features:[pond,green,far],tee,elevation},box),11.55,1e-9),'a pond sits 35 cm below the lowest green beside it, and ignores greens elsewhere');
+  assert.ok(near(waterLevel({features:[pond,{...far,points:green.points}],tee,elevation:(x,z)=>x>25&&x<55&&z>25&&z<55?3:12},box),10.12,1e-9),'and is never lowered by more than 2 m');
+  {const big={id:'b',kind:'water',closed:true,points:[[-200,-200],[-100,-200],[-100,-100],[-200,-100]],tags:{}},small={id:'s',kind:'water',closed:true,points:[[300,10],[320,10],[320,30],[300,30]],tags:{}};
+   const elevation=(x)=>x>250?30:5,w={features:[big,small],tee,elevation};
+   assert.ok(near(waterLevel(w,box),5.12,1e-9),'no hole route: the most prominent pond near the tee');
+   assert.ok(near(waterLevel({...w,route:[{x:0,z:0},{x:400,z:0}]},box),30.12,1e-9),'the pond beside the hole being played sets the level');}
+  assert.equal(isPond({features:[pond]}),true);assert.equal(isPond({features:[{id:'coast-water-1'}]}),false);}
 });
 test('every club model is finite geometry with a head and a grip in address pose',()=>{
  for(let i=0;i<clubs.length;i++){const g=createClub(i);let tris=0;g.traverse(o=>{if(!o.isMesh)return;const p=o.geometry.attributes.position.array;for(const v of p)assert.ok(Number.isFinite(v));tris+=o.geometry.index?o.geometry.index.count/3:p.length/9;});

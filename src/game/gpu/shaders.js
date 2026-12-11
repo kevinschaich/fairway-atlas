@@ -126,7 +126,7 @@ struct TVI{@location(0) g:vec2f,@location(4) node:vec4f}
  if(i.col.a<-2.5){let e=.12;let q=w.xz;let gg=vec2f(groundH(q+vec2f(e,0.))-groundH(q-vec2f(e,0.)),groundH(q+vec2f(0.,e))-groundH(q-vec2f(0.,e)))/(2.*e);
   let x=min(i.uv.y/1.6,1.);let slope=gg-i.nrm.xz*(.28*2.*(1.-x)/1.6);o.n=normalize(vec3f(-slope.x,1.,-slope.y));}   // sand: ground slope + bowl slope (analytic)
  return o;}
-fn isWater(p:vec3f)->f32{let sm=surfMask(p.xz);return max(smoothstep(.35,.65,sm.b),1.-smoothstep(F.box.w+.15,F.box.w+.6,p.y));}
+fn isWater(p:vec3f)->f32{let sm=surfMask(p.xz);return max(smoothstep(.35,.65,sm.b),(1.-F.skyZenith.x)*(1.-smoothstep(F.box.w+.15,F.box.w+.6,p.y)));}
 ${GA}// Matted mown turf: flat-lying leaf strokes, crisscrossing, with height -> normal, gap occlusion and a waxy sheen.
 // Evaluated per pixel on the terrain itself (no extra geometry, so it follows every slope exactly).
 const TURF_DEPTH=2.4;const TURF_HQ=36.6;   // 40 yd: full small-blade turf detail inside this camera distance
@@ -510,7 +510,7 @@ fn gUnpack(fc:vec2f)->GB{let a=textureLoad(gb0,vec2i(fc),0);let b=textureLoad(gb
 fn terrMat(wp:vec3f)->GB{let cd=distance(wp,F.camPos.xyz);let fp=cd*F.res.w*1.15;let dc=max(abs(wp.x-F.camPos.x),abs(wp.z-F.camPos.z));
  let mc=mcLean(wp.xz,fp,dc);let sm=mc.m;smKey=wp.xz;smVal=sm;
  var g:GB;g.prelit=false;g.pc=vec3f(0.);g.n=terrainNLean(wp.xz,fp,dc);g.gain=mc.b.w*2.;g.alb=vec3f(0.);g.gEdge=0.;g.nat=mc.a.a*(1.-smoothstep(.3,.6,sm.r));
- g.wat=max(smoothstep(.35,.65,sm.b),1.-smoothstep(F.box.w+.15,F.box.w+.6,wp.y));
+ g.wat=max(smoothstep(.35,.65,sm.b),(1.-F.skyZenith.x)*(1.-smoothstep(F.box.w+.15,F.box.w+.6,wp.y)));
  if(g.wat>=1.){g.prelit=true;g.pc=deepWater();return g;}
  var gEdge=sm.g;if(bunkerNew(wp.xz)){gEdge=min(gEdge,.3);}g.gEdge=gEdge;
  var alb=groundAlbedoView(mc.a.rgb*mc.a.rgb,wp,sm,select(0.,kindAt(wp.xz),distance(wp.xz,F.camPos.xz)<40.));

@@ -554,7 +554,7 @@ export class GpuBackend{
   const tR=[.046,.108,.265],tO=[.0098,.028,.0013],tM=.02+.13*hz;const E0=[4.4,4.1,3.8];
   const hor=Math.min(1,Math.max(0,(eDeg+2)/3));const sun=E0.map((e,i)=>1.7*e*Math.exp(-(tR[i]+tO[i]+tM)*am*.62)*hor);this.sunRGB=sun;
   f.set([sun[0],sun[1],sun[2],hz],40);
-  const mist=Math.min(1,hz*.9*(0.6+0.4*Math.max(0,1-Math.max(eDeg,0)/25)));f.set([0,0,0,this.noClouds?0:(o.lighting?.clouds??.35)],44);f.set([o.grassMode==='hybrid'?1:0,(o.canopyStyle??0)+(this.fastLighting?100:0),this.debugGrass??0,mist],48);
+  const mist=Math.min(1,hz*.9*(0.6+0.4*Math.max(0,1-Math.max(eDeg,0)/25)));f.set([o.water?.pond?1:0,0,0,this.noClouds?0:(o.lighting?.clouds??.35)],44);if(this.terrain)this.terrain.pond=!!o.water?.pond;f.set([o.grassMode==='hybrid'?1:0,(o.canopyStyle??0)+(this.fastLighting?100:0),this.debugGrass??0,mist],48);
   const box=o.terrainBox||{x:0,z:0,size:1};f.set([box.x,box.z,box.size,o.water?.level??0],52);f.set([this.w,this.h,1/this.w,1/this.h],56);
   const wv=o.world?.wind||{x:.7,z:.3,speed:3};const wd=Math.hypot(wv.x||.7,wv.z||.3)||1;f.set([(wv.x||.7)/wd,(wv.z||.3)/wd,Math.min(1,(o.world?.windSpeed??3.5)/8)*.35+.08,.5+.5*Math.sin(time*.7)],60);
   f.set(frustum(vp),64);const sb=this.satBox||[0,0,1];f.set([sb[0],sb[1],sb[2],this.satReady?1:0],88);
