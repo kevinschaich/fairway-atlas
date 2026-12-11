@@ -4,7 +4,7 @@ import { GameDialog, LaunchInput } from "./Dialogs"
 import { Dock } from "./Dock"
 import { ImpactCard } from "./ImpactCard"
 import { MapPanel } from "./MapPanel"
-import { BuildStatus, FreeHelp, GameToasts, Loading, SceneMarkers, TouchSwing } from "./Overlays"
+import { BuildStatus, FreeHelp, GameToasts, Loading, SceneMarkers, ShareShot, TouchSwing } from "./Overlays"
 import { Search } from "./Search"
 import { ShotCard } from "./ShotCard"
 import { Tools } from "./Tools"
@@ -30,6 +30,7 @@ export function Hud() {
           <BuildStatus />
           <FreeHelp />
           <TouchSwing />
+          <ShareShot />
           <Dock />
         </div>
         <Search />
