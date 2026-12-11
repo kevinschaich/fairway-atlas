@@ -81,6 +81,11 @@ geometry leaves the map and terrain visible rather than substituting another cou
 positions only, ODbL). A course is built on demand from live data; Pebble Beach and Raccoon Creek also ship as
 snapshots (`public/data/`).
 
+**First visit without outside servers:** `public/snapshot/` holds the recorded terrain, imagery, tree-cover and map
+answers for the hole the page opens on, keyed as `net-cache.js` keys them, so a first visit to that hole calls no
+outside data server (faster, and a burst of visitors cannot get the page rate-limited). Record more holes, or
+refresh this one, with `scripts/snapshot.mjs` (its header has the two commands).
+
 **Caching:** `src/game/net-cache.js` wraps `fetch` in the page and every worker with a 24-hour browser Cache Storage
 cache, keyed by method, URL, byte range and body, so POSTed Overpass queries and GeoTIFF ranges cache too. With
 "Use cache" on, `src/game/fast-load.js` also keeps built courses in IndexedDB so a replayed course opens on the tee.
