@@ -26,7 +26,7 @@ export function BuildStatus() {
   const { build, loading } = useHud()
   if (!build || loading) return null
   return (
-    <Card glass size="sm" className="fixed top-4 left-1/2 -translate-x-1/2 flex-row items-center gap-2 rounded-full px-4 py-2 text-sm" role="status">
+    <Card glass size="sm" className="fixed top-4 max-sm:top-48 left-1/2 -translate-x-1/2 flex-row items-center gap-2 rounded-full px-4 py-2 text-sm" role="status">
       {build.done ? <Check className="size-4" /> : <Spinner />}
       <span>{build.text}</span>
     </Card>
@@ -64,6 +64,35 @@ export function FreeHelp() {
       <Button size="sm" onClick={() => run("exitFree")}>
         Return to ball
       </Button>
+    </Card>
+  )
+}
+
+/** Phones have no shot card, so the swing is two taps on the course. Say so, and show the meter while it runs. */
+export function TouchSwing() {
+  const h = useHud()
+  if (h.mode !== "play" || h.loading || h.build || h.swing.disabled || h.freeHelp) return null
+  if (!h.swing.metering && h.lastShot) return null
+  const pct = Math.min(100, (h.power / 110) * 100)
+  return (
+    <Card glass size="sm" className="fixed bottom-36 left-1/2 w-64 -translate-x-1/2 gap-2 px-4 py-2.5 text-center text-sm sm:hidden" role="status">
+      {h.swing.metering ? (
+        <>
+          <span>
+            <span className="font-medium">Tap to hit</span>
+            <span className="text-muted-foreground tabular-nums"> · {Math.round(h.power)}% power</span>
+          </span>
+          <div className="relative h-1.5 rounded-full bg-muted">
+            <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+            <div className="absolute -top-1 h-3.5 w-0.5 rounded-full bg-foreground" style={{ left: `${(h.suggested / 110) * 100}%` }} />
+          </div>
+        </>
+      ) : (
+        <span>
+          <span className="font-medium">Tap to swing</span>
+          <span className="text-muted-foreground"> · tap again at the mark to hit · drag to look</span>
+        </span>
+      )}
     </Card>
   )
 }
