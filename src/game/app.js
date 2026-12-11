@@ -88,18 +88,31 @@ function popularCourses() {
     return { ...(c || { id, location: "", live: true, source: { type: id.split("/")[0], id: +id.split("/")[1] } }), name: name || c?.name || id };
   });
 }
-const indexReady = readIndex()
+// The 31,000-course index is downloaded at once but read (0.6 s of main-thread work) only when something needs it:
+// the search box, a course named by something other than its map id, a failed load looking for a neighbour that
+// works, or the first quiet moment after the cover lifts. Reading it at start-up held up the course being built.
+const indexDownload = fetch("./data/course-index.json");
+indexDownload.catch(() => {});
+let indexPromise = null;
+const needIndex = () => (indexPromise ??= readIndex(indexDownload)
   .then((items) => {
     // a packed course is also found by the name people know it by ("Kiawah Ocean Course" is "The Ocean Course" on the map)
     for (const c of items) if (PACKED.get(c.id)) c.search += " " + normalize(PACKED.get(c.id));
     globalIndex = items;
+    // a course opened from a link before the index was read gets its place name now
+    const listed = course && !course.location && items.find((c) => c.id === course.sourceId || c.id === course.id);
+    if (listed) {
+      course.location = listed.location;
+      hud.set((h) => ({ course: { ...h.course, location: listed.location } }));
+    }
     return items;
   })
   .catch((e) => {
     indexError = e.message;
     record("index", e.message);
     return [];
-  });
+  }));
+setTimeout(needIndex, 12000);   // at the latest; liftCover asks sooner
 const cache = new Map();
 let course,
   world,
@@ -396,6 +409,7 @@ function liftCover() {
   cover.off();
   window.__tl.push([Math.round(performance.now()), "cover lifted"]);
   updateSwing();
+  setTimeout(needIndex, 1500);
 }
 const COURSE_STEPS = [
   ["fairway", "Mowing fairways…"],
@@ -612,7 +626,7 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false, prefer =
   } else cover.off();
   // The ground of the hole to be played, asked for as soon as its line is known so the scene is built once, on it.
   const primeGround = (dd) => {
-    const h = n == null ? dd.holes[0] : dd.holes.find((x) => x.number === n);
+    const h = (n == null ? null : dd.holes.find((x) => x.number === n)) ?? dd.holes[0];
     if (!h || dd.terrainByHole?.[h.number] || holeGround) return;
     const t0 = performance.now();
     record("elevation", "Loading native-resolution terrain for this hole…");
@@ -667,14 +681,14 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false, prefer =
         // once, not after the 31,000-course index has arrived. The name follows from the index or the outline.
         item = { id, name: "", location: "", source: { type: linked[1], id: +linked[2] }, live: true, unlisted: true };
       } else if (!item && id.includes("/")) {
-        await indexReady;
+        await needIndex();
         item = globalIndex.find((c) => c.id === id);
         if (item?.live && !covered) startOverview(item, n, signal, start);
         if (covered && !poster) cover.name(item?.name);
       }
       if (item?.source?.type === "node" && !item.routingFile) {
         // A point entry (Bethpage Black is a pin inside Bethpage State Park's outline) opens the outline it sits in.
-        await indexReady;
+        await needIndex();
         const outline = outlineFor(globalIndex, item);
         if (outline) return loadCourse(outline.id, n, { fromLink, toTee, prefer: item.name });
       }
@@ -782,7 +796,8 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false, prefer =
       primeGround(d);
       // Build once, on the real ground and with the trees in: everything the scene still lacks is fetched before it
       // is built (for four and a half seconds at most; whatever is later than that is added the usual way).
-      const h0 = n == null ? d.holes[0] : d.holes.find((x) => x.number === n);
+      // a course with only some holes mapped (Torrey Pines South: 9 to 18) starts on the first one it has
+      const h0 = (n == null ? null : d.holes.find((x) => x.number === n)) ?? d.holes[0];
       if (regionalGround) {
         d.terrain = overviewTerrain ?? d.terrain;
         d.terrainRequestPending = courseTerrainLoading;
@@ -974,6 +989,7 @@ async function loadCourse(id, n = 1, { fromLink = false, toTee = false, prefer =
       hud.set((h) => ({ timings: h.timings.replace("hole geometry loading", "hole geometry unavailable") }));
       if (covered) {
         // Say so in the cover, in plain words, with a course that works one click away.
+        await needIndex();
         const said = explainFailure(e.message),
           failed = globalIndex.find((c) => c.id === id),
           near = nearestPlayable(globalIndex, failed?.center, id);
@@ -1626,7 +1642,7 @@ function openSearch() {
   searchItems = catalog;
   hud.set((h) => ({ search: { ...h.search, open: true, query: "" } }));
   renderSearch();
-  indexReady.then(() => {
+  needIndex().then(() => {
     if (hud.get().search.open) renderSearch();
   });
 }
@@ -1679,7 +1695,7 @@ act.openCourse = (id, n) => {
 };
 async function globalSearch() {
   const start = performance.now();
-  await indexReady;
+  await needIndex();
   renderSearch();
   record("search", `${searchItems.length} matches from the local index`, start);
 }
