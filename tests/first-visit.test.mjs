@@ -73,7 +73,7 @@ test('the index knows which courses have holes on the map', () => {
   const index = JSON.parse(fs.readFileSync(new URL('../public/data/course-index.json', import.meta.url), 'utf8'));
   const by = new Map(index.courses.map((c) => [c.id, c]));
   assert.ok(index.courses.every((c) => Number.isInteger(c.m) && c.m >= 0), 'every entry carries a hole count');
-  for (const id of ['way/871993734', 'relation/3741806', 'way/1019045811', 'relation/1783123']) assert.ok(by.get(id).m >= 18, id);
+  for (const id of ['way/871993734', 'relation/3741806', 'way/1019045811', 'relation/1783123']) assert.ok(by.get(id).m >= 9, id);   // a long course has holes further than 900 m from its centre
   const none = index.courses.filter((c) => c.m === 0).length / index.courses.length;
   assert.ok(none > 0.3 && none < 0.6, 'about half the world\'s courses have no holes mapped: ' + none.toFixed(2));
 });
