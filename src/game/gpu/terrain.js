@@ -107,7 +107,7 @@ export class Terrain{
  allWater(x,z,size){const w=this.wsat;if(!w)return false;const k=w.N/w.box.size,m=3;
   const x0=Math.floor((x-m-w.box.x)*k),z0=Math.floor((z-m-w.box.z)*k),x1=Math.ceil((x+size+m-w.box.x)*k),z1=Math.ceil((z+size+m-w.box.z)*k);if(x0<0||z0<0||x1>w.N||z1>w.N)return false;
   const W=w.N+1;return w.t[z1*W+x1]-w.t[z0*W+x1]-w.t[z1*W+x0]+w.t[z0*W+x0]===0;}
- submerged(x,z,size,level){if(level!=null&&this.allWater(x,z,size))return true;const lv=this.rawMax;if(!lv||level==null)return false;let k=0;while(k<lv.length-1&&lv[k].C<size)k++;const L=lv[k];
+ submerged(x,z,size,level){if(level!=null&&this.allWater(x,z,size))return true;if(this.pond)return false;const lv=this.rawMax;if(!lv||level==null)return false;let k=0;while(k<lv.length-1&&lv[k].C<size)k++;const L=lv[k];
   const i0=Math.max(0,Math.floor((x-this.root.x)/L.C)),j0=Math.max(0,Math.floor((z-this.root.z)/L.C)),i1=Math.min(L.n-1,Math.floor((x+size-1e-3-this.root.x)/L.C)),j1=Math.min(L.n-1,Math.floor((z+size-1e-3-this.root.z)/L.C));
   for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++)if(L.mx[j*L.n+i]>=level-.1)return false;return true;}
  bounds(x,z,size){const lv=this.mm;if(!lv)return [-50,300];let k=0;while(k<lv.length-1&&lv[k].C<size)k++;const L=lv[k];

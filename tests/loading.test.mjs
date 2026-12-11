@@ -35,3 +35,26 @@ test('failure diagnostics distinguish response-body timeouts and exposed HTTP st
  const rows=[];await requestProviders(item,'boundary',{order,deadlineMs:20,onAttempt:r=>rows.push(r),fetcher:async()=>rows.length?Response.json({features:[]}):{ok:true,status:200,json:()=>new Promise(()=>{})}});
  assert.match(rows[0].message,/20 ms while reading the response/);assert.equal(rows[0].httpStatus,200);assert.match(rows[0].url,/openstreetmap/);
 });
+
+import {splitCourses} from '../src/game/course-data.js';
+{
+ const square={type:'way',id:1,geometry:[{lon:0,lat:0},{lon:1,lat:0},{lon:1,lat:1},{lon:0,lat:1},{lon:0,lat:0}]},item={id:'way/1',name:'Club',source:{type:'way',id:1}};
+ // hole n of course c runs east along its own row; the next tee is 0.0002° past the green
+ const hole=(id,ref,lat,from,tags={})=>({type:'way',id,tags:{golf:'hole',ref:String(ref),...tags},geometry:[{lon:from,lat},{lon:from+.003,lat}]});
+ const row=(base,count,lat,tags)=>Array.from({length:count},(_,i)=>hole(base+i,i+1,lat,.1+i*.0032,tags));
+ test('two named courses in one boundary: the larger complete one is selected, never a merge',()=>{const c=parseRouting(item,{elements:[square,...row(100,18,.2,{'golf:course:name':'Main'}),...row(200,9,.6,{'golf:course:name':'Par 3'})]});assert.equal(c.holes.length,18);assert.ok(c.holes.every(h=>h.id>=100&&h.id<118));assert.match(c.name,/Main/);assert.match(c.routingNote,/Par 3 \(9 holes\)/)});
+ test('the title is the club alone when the course name is already in it, the pin\'s own name when a pin led there',()=>{
+  const two=n=>[square,...row(100,18,.2,{'golf:course:name':n}),...row(200,9,.6,{'golf:course:name':'Par 3'})];
+  assert.equal(parseRouting({...item,name:'Augusta National Golf Club'},{elements:two('Augusta National')}).name,'Augusta National Golf Club');
+  assert.equal(parseRouting({...item,name:'Bandon Dunes Golf Resort'},{elements:two('Pacific Dunes')}).name,'Bandon Dunes Golf Resort · Pacific Dunes');
+  assert.equal(parseRouting({...item,name:'Bethpage State Park Golf Courses',prefer:'Bethpage Black'},{elements:two('Black')}).name,'Bethpage Black')});
+ test('two unnamed courses are separated by walking green to next tee; the longer is selected',()=>{const long=row(100,18,.2).map(h=>({...h,geometry:[h.geometry[0],{lon:h.geometry[1].lon+.0001,lat:.2}]}));const c=parseRouting(item,{elements:[square,...long,...row(200,18,.6)]});assert.deepEqual(c.holes.map(h=>h.id),long.map(h=>h.id));assert.match(c.routingNote,/longest complete mapped routing/)});
+ test('a stray duplicate hole no longer blocks the course: the walk from green to next tee picks one, and holes are never merged',()=>{const c=parseRouting(item,{elements:[square,...row(100,18,.2),hole(300,4,.6,.9)]});assert.equal(c.holes.length,18);assert.ok(c.holes.every(h=>h.id<118),'the stray hole 4 across the property is not used');
+  const d=parseRouting(item,{elements:[square,...row(100,18,.2,{'golf:course:name':'Main'}),...row(200,9,.6)]});assert.equal(d.holes.length,18);assert.ok(d.holes.every(h=>h.id<118));assert.match(d.routingNote,/unnamed course \(9 holes\)/);
+  assert.throws(()=>parseRouting(item,{elements:[square,hole(1,'x',.2,.1),hole(2,'x',.2,.2)]}),/AMBIGUOUS_ROUTING/,'holes with no usable number are still refused, plainly')});
+}
+{
+ const square={type:'way',id:1,geometry:[{lon:0,lat:0},{lon:1,lat:0},{lon:1,lat:1},{lon:0,lat:1},{lon:0,lat:0}]},item={id:'way/1',name:'Club',source:{type:'way',id:1}};
+ const row=(base,course,len)=>Array.from({length:18},(_,i)=>({type:'way',id:base+i,tags:{golf:'hole',ref:String(i+1),name:course+' '+(i+1)},geometry:[{lon:.5,lat:.5},{lon:.5+len,lat:.5}]}));
+ test('courses named in the hole names ("Stadium 17", "Valley 17") are separated by that name',()=>{const c=parseRouting(item,{elements:[square,...row(100,'Valley',.003),...row(200,'Stadium',.004)]});assert.match(c.name,/Stadium$/);assert.ok(c.holes.every(h=>h.id>=200));assert.match(c.routingNote,/Valley \(18 holes\)/)});
+}

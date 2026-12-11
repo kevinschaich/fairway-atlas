@@ -14,7 +14,7 @@ import { windRelative } from "./physics-conditions.js";
 import { installTouchControls } from "./touch-controls.js";
 import { exportUnreal, saveExport } from "./unreal-export.js";
 import { withEstimatedPar } from "./par-estimate.js";
-import { fetchCanopy } from "./canopy-data.js";
+import { fetchCanopy, unpackCanopy } from "./canopy-data.js";
 import { readShareState, updateShareURL } from "./share-state.js";
 import { installSceneSettings } from "./scene-settings.js";
 import { installPerfPanel } from "./perf-panel.js";
@@ -35,6 +35,12 @@ import {
   joinRings,
 } from "./course-data.js";
 import { CourseRenderer } from "./renderer.js";
+import { postURL, shareLine, shareLink } from "./share-line.js";
+import { holePage } from "./hole-pages.js";
+import { cover } from "./cover.js";
+import { PACKED, loadPacked } from "./packed-courses.js";
+import { explainFailure, nearestPlayable, outlineFor } from "./load-failure.js";
+import { warmTeeDressing } from "./tee-dressing.js";
 import {
   clubs,
   makeWorld,
@@ -75,16 +81,38 @@ let globalIndex = [],
   loadSequence = 0,
   loadingCourse = false,
   lastLoadFailure = null;
-const indexReady = readIndex()
+// With nothing typed, the search lists the best-known packed courses: each opens without asking a map server.
+function popularCourses() {
+  return [...PACKED].slice(0, 16).map(([id, name]) => {
+    const c = globalIndex.find((x) => x.id === id);
+    return { ...(c || { id, location: "", live: true, source: { type: id.split("/")[0], id: +id.split("/")[1] } }), name: name || c?.name || id };
+  });
+}
+// The 31,000-course index is downloaded at once but read (0.6 s of main-thread work) only when something needs it:
+// the search box, a course named by something other than its map id, a failed load looking for a neighbour that
+// works, or the first quiet moment after the cover lifts. Reading it at start-up held up the course being built.
+const indexDownload = fetch("./data/course-index.json");
+indexDownload.catch(() => {});
+let indexPromise = null;
+const needIndex = () => (indexPromise ??= readIndex(indexDownload)
   .then((items) => {
+    // a packed course is also found by the name people know it by ("Kiawah Ocean Course" is "The Ocean Course" on the map)
+    for (const c of items) if (PACKED.get(c.id)) c.search += " " + normalize(PACKED.get(c.id));
     globalIndex = items;
+    // a course opened from a link before the index was read gets its place name now
+    const listed = course && !course.location && items.find((c) => c.id === course.sourceId || c.id === course.id);
+    if (listed) {
+      course.location = listed.location;
+      hud.set((h) => ({ course: { ...h.course, location: listed.location } }));
+    }
     return items;
   })
   .catch((e) => {
     indexError = e.message;
     record("index", e.message);
     return [];
-  });
+  }));
+setTimeout(needIndex, 12000);   // at the latest; liftCover asks sooner
 const cache = new Map();
 let course,
   world,
@@ -184,7 +212,26 @@ const renderer = new CourseRenderer($("scene"), (r, now) => {
   ) {
     r.autoPlan = false;
     r.setCamera("shot", round.ball);
-    if (r.cameraMotion.active) r.cameraMotion.active.duration = 2.6;
+    if (r.cameraMotion.active) r.cameraMotion.active.duration = cover.active() ? 0.05 : 2.6;
+  }
+  // The cover lifts when what is behind it is the finished tee view: every surface in, the camera on the tee and still,
+  // a run of frames drawn since the last rebuild, and the trees planted (or two and a half seconds given to them).
+  if (coverFor === loadSequence && cover.active() && world && course) {
+    const settled =
+      !busy && r.cameraType === "shot" && !r.cameraMotion.active && world.terrainReady && !!r.gpu?.ready && !r.gpu.kindsBusy && !r.gpu.bunkersBusy &&
+      r.gpu.groundCompiled?.() !== false;
+    if (settled && (course.stage === "complete" || cover.since() > 12000)) {
+      if (coverOk == null) window.__tl.push([Math.round(performance.now()), "scene settled"]);
+      coverOk ??= now;
+      if (course.canopy || canopyTried === loadSequence) coverFrames++;
+      if (coverFrames >= 8 || now - coverOk > 2500) liftCover();
+    } else {
+      coverOk = null;
+      coverFrames = 0;
+      // Never a hang: if the scene has not settled in fifteen seconds (elevation that will not load, say), show what
+      // there is; the swing button says what is still missing.
+      if (!busy && cover.since() > 15000) liftCover();
+    }
   }
   if (!world || renderer.overview) return;
   if (Math.floor(now / 1000) !== window.lastFpsSecond) {
@@ -353,6 +400,18 @@ function droneTo(f) {
 let fastPill = false,
   buildPending = false,
   buildReadyAt = 0;
+// Which load the cover is up for, and how far the scene behind it has settled (see the frame callback).
+let coverFor = 0,
+  coverOk = null,
+  coverFrames = 0,
+  canopyTried = 0;
+function liftCover() {
+  if (!cover.active()) return;
+  cover.off();
+  window.__tl.push([Math.round(performance.now()), "cover lifted"]);
+  updateSwing();
+  setTimeout(needIndex, 1500);
+}
 const COURSE_STEPS = [
   ["fairway", "Mowing fairways…"],
   ["green", "Shaping greens…"],
@@ -536,8 +595,16 @@ function crossfade() {
     );
   } catch {}
 }
-async function loadCourse(id, n = 1, { fromLink = false } = {}) {
+async function loadCourse(id, n = 1, { fromLink = false, toTee = false, prefer = "" } = {}) {
   if (busy && !loadingCourse) return;
+  // A link that names a hole is an invitation to play it: once the course is built, stand on that tee
+  // instead of staying on the course map the build shows meanwhile.
+  const playAfter = mode === "play";
+  // A course the player is not already on is built behind the cover (index.html, cover.js): its name, then its plan,
+  // then the finished tee view. Another hole of the same course is flown to instead.
+  const covered = playAfter && !(course?.id === id && world);
+  // A hole with its own page shows its picture in the cover.
+  const poster = covered && holePage(id, n);
   const prefs = !fromLink && saved.last?.course === id && saved.last?.hole === n ? { ...saved.last } : null;
   pendingRefresh = null;
   autoPowerOnTerrain = !prefs;
@@ -546,7 +613,35 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
   const signal = loadController.signal,
     sequence = ++loadSequence;
   let overviewTerrain = null,
-    courseTerrainLoading = false;
+    courseTerrainLoading = false,
+    regionalGround = null,
+    holeGround = null,
+    earlyCanopy = null;
+  if (covered) {
+    coverFor = sequence;
+    coverOk = null;
+    coverFrames = 0;
+    cover.show((catalog.find((c) => c.id === id) || globalIndex.find((c) => c.id === id))?.name);
+    setTimeout(warmTeeDressing, 0); // the same for every course: painted while the map is on its way
+    if (poster) window.__holePoster?.(poster.slug, poster.name);
+  } else cover.off();
+  // The ground of the hole to be played, asked for as soon as its line is known so the scene is built once, on it.
+  const primeGround = (dd) => {
+    const h = (n == null ? null : dd.holes.find((x) => x.number === n)) ?? dd.holes[0];
+    if (!h || dd.terrainByHole?.[h.number] || holeGround) return;
+    const t0 = performance.now();
+    record("elevation", "Loading native-resolution terrain for this hole…");
+    holeGround = {
+      number: h.number,
+      promise: fetchHoleTerrain(dd, h, signal, (message) => record("elevation fallback", message))
+        .then((v) => {
+          record("elevation", `Mapterhorn z${v.zoom} · ${v.spacing.toFixed(2)} m tile pixels · no coarse resampling`, t0);
+          return v;
+        })
+        .catch(() => null),
+    };
+  };
+  const within = (promise, ms) => Promise.race([promise, new Promise((r) => setTimeout(r, ms))]);
   lastLoadFailure = null;
   loadingCourse = true;
   busy = true;
@@ -556,20 +651,47 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
   try {
     let item =
       catalog.find((c) => c.id === id) || globalIndex.find((c) => c.id === id) || searchItems.find((c) => c.id === id);
-    let d = cache.get(id);
-    const fast = fastLoad.enabled() && mode === "play";
+    // `prefer` (a point entry's own name, "Bethpage Black") chooses among the courses inside one outline.
+    if (item && prefer) item = { ...item, prefer };
+    let d = prefer ? null : cache.get(id);
+    const fast = fastLoad.enabled() && mode === "play" && !prefer;
     if (!d && fast) {
       d = await fastLoad.getCourse(id);
       if (d) cache.set(id, d);
     }
     if (sequence !== loadSequence) return;
-    if (!d && item?.live) startOverview(item, n, signal, start);
+    if (!d && PACKED.has(id) && !prefer) {
+      // One of the courses people open first: its parsed map data is a file of this site, so no map server is asked.
+      try {
+        d = await loadPacked(id, "./data/", signal);
+        record("packed course", d.name, start);
+      } catch (e) {
+        if (signal.aborted) throw e;
+        d = null;
+        record("packed course", "unavailable, asking the map servers: " + e.message);
+      }
+      if (sequence !== loadSequence) return;
+      if (d) item ??= { id, name: d.name, location: d.location, center: d.center, source: { type: id.split("/")[0], id: +id.split("/")[1] }, live: true };
+    }
+    if (!d && item?.live && !covered) startOverview(item, n, signal, start);
     if (sequence !== loadSequence) return;
     if (!d) {
-      if (!item && id.includes("/")) {
-        await indexReady;
+      const linked = /^(way|relation)\/(\d{1,12})$/.exec(id);
+      if (!item && linked && covered) {
+        // A link names its course by its map id, which is all the map servers need: the outline is asked for at
+        // once, not after the 31,000-course index has arrived. The name follows from the index or the outline.
+        item = { id, name: "", location: "", source: { type: linked[1], id: +linked[2] }, live: true, unlisted: true };
+      } else if (!item && id.includes("/")) {
+        await needIndex();
         item = globalIndex.find((c) => c.id === id);
-        if (item?.live) startOverview(item, n, signal, start);
+        if (item?.live && !covered) startOverview(item, n, signal, start);
+        if (covered && !poster) cover.name(item?.name);
+      }
+      if (item?.source?.type === "node" && !item.routingFile) {
+        // A point entry (Bethpage Black is a pin inside Bethpage State Park's outline) opens the outline it sits in.
+        await needIndex();
+        const outline = outlineFor(globalIndex, item);
+        if (outline) return loadCourse(outline.id, n, { fromLink, toTee, prefer: item.name });
       }
       if (item?.source?.type === "node" && !item.routingFile)
         throw Error(
@@ -585,17 +707,27 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
         const rings = joinRings(
           boundary.data.elements.find((e) => e.type === item.source.type && e.id === item.source.id),
         );
-        renderer.setOverviewBoundary(rings);
-        renderer.setOverviewOpacity(opacity);
+        if (covered) {
+          cover.plan({ boundary: rings, holes: [], features: [] }, n);
+          cover.stage("Reading the map…", 0.25);
+          // Tree cover needs only the outline, so it is read while the map is.
+          earlyCanopy = fetchCanopy(rings, signal).catch(() => null);
+          if (!item.name) Object.assign(item, globalIndex.find((c) => c.id === id) || { name: boundary.name || "Golf course" });
+          item.center ??= { lat: (boundary.bbox[1] + boundary.bbox[3]) / 2, lon: (boundary.bbox[0] + boundary.bbox[2]) / 2 };
+          if (!poster) cover.name(item.name);
+        } else {
+          renderer.setOverviewBoundary(rings);
+          renderer.setOverviewOpacity(opacity);
+        }
         record("boundary overlay", item.name, start);
         hud.set({ diagnostic: "Boundary ready · building holes…" });
         courseTerrainLoading = true;
-        fetchCourseTerrain(rings, signal)
+        regionalGround = fetchCourseTerrain(rings, signal)
           .then((t) => {
             courseTerrainLoading = false;
             if (signal.aborted) return;
             overviewTerrain = t;
-            renderer.sculptOverview(t);
+            if (!covered) renderer.sculptOverview(t);
             record("course elevation", "Native course terrain ready", start);
             if (d) {
               d.terrainRequestPending = false;
@@ -608,7 +740,35 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
             if (d) d.terrainRequestPending = false;
             if (!signal.aborted) record("course elevation", e.message);
           });
-        const response = await requestStage(item, "routing", signal, { bbox: boundary.bbox, facility: boundary.data });
+        const ask = { bbox: boundary.bbox, facility: boundary.data };
+        let response;
+        if (covered) {
+          // OpenStreetMap's own API answers with every surface of the course in one request; Postpass is quicker
+          // with only the holes. Ask both: the plan is drawn from whichever answers first, the scene is built from
+          // the complete answer when it comes in time, so it is built once.
+          const order = getProviderOrder(),
+            rest = order.filter((k) => k !== "editing");
+          const full = requestStage(item, "routing", signal, { ...ask, order: ["editing", ...rest] });
+          const quick =
+            order[0] === "editing" ? full : requestStage(item, "routing", signal, { ...ask, order: [...rest, "editing"] });
+          full.catch(() => {});
+          quick.catch(() => {});
+          response = await Promise.any([quick, full]).catch((e) => {
+            throw e.errors?.[0] ?? e;
+          });
+          if (!response.complete) {
+            const sketch = parseRouting(item, response);
+            cover.plan(sketch, n ?? sketch.holes[0]?.number);
+            cover.stage("Shaping the ground…", 0.45);
+            primeGround(sketch);
+            const better = await within(
+              full.catch(() => null),
+              5500,
+            );
+            signal.throwIfAborted();
+            if (better?.complete) response = better;
+          }
+        } else response = await requestStage(item, "routing", signal, ask);
         d = parseRouting(item, response);
         if (d.routingNote) record("routing selection", d.routingNote);
         d.stage = response.complete ? "complete" : "routing";
@@ -623,15 +783,68 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
         const res = await fetch("./data/" + id + ".json", { signal });
         if (!res.ok) throw Error("Course snapshot is unavailable.");
         d = await res.json();
+        if (d.canopy) d.canopy = unpackCanopy(d.canopy);
         d.stage = "complete";
       }
     }
     if (sequence !== loadSequence) return;
     d.holes = d.holes.map(withEstimatedPar);
+    let gathered = null;
+    if (covered) {
+      if (!poster) cover.name(d.name);
+      cover.plan(d, n ?? d.holes[0]?.number);
+      cover.stage("Shaping the ground…", 0.6);
+      primeGround(d);
+      // Build once, on the real ground and with the trees in: everything the scene still lacks is fetched before it
+      // is built (for four and a half seconds at most; whatever is later than that is added the usual way).
+      // a course with only some holes mapped (Torrey Pines South: 9 to 18) starts on the first one it has
+      const h0 = (n == null ? null : d.holes.find((x) => x.number === n)) ?? d.holes[0];
+      if (regionalGround) {
+        d.terrain = overviewTerrain ?? d.terrain;
+        d.terrainRequestPending = courseTerrainLoading;
+      }
+      gathered = { live: false, done: false };
+      gathered.promise = refineCourse(
+        d,
+        item ?? { id: d.id, name: d.name, center: d.center, source: { type: d.id.split("/")[0], id: +d.id.split("/")[1] } },
+        signal,
+        sequence,
+        h0?.number,
+        () => {
+          if (gathered.live) refreshWorld(d, sequence);
+        },
+        holeGround,
+        earlyCanopy,
+      )
+        .catch(() => null)
+        .then((results) => {
+          gathered.done = true;
+          if (sequence === loadSequence) canopyTried = sequence;
+          return results;
+        });
+      gathered.results = await within(Promise.all([gathered.promise, regionalGround]).then((v) => v[0]), 4500);
+      if (sequence !== loadSequence) return;
+      if (regionalGround) {
+        d.terrain = overviewTerrain ?? d.terrain;
+        d.terrainRequestPending = courseTerrainLoading;
+      }
+      cover.stage("Planting the course…", 0.8);
+      // one painted frame, so the finished plan is on screen before the build takes the main thread
+      await within(new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))), 120);
+      if (sequence !== loadSequence) return;
+      gathered.live = true;
+    }
     cache.set(id, d);
     timings.map = performance.now() - start;
     const nextCourse = structuredClone(d);
-    const nextHole = n == null ? nextCourse.holes[0] : nextCourse.holes.find((h) => h.number === n);
+    let nextHole = n == null ? nextCourse.holes[0] : nextCourse.holes.find((h) => h.number === n);
+    if (!nextHole && nextCourse.holes.length) {
+      // Only some holes are mapped (Torrey Pines South has 9 to 18): start on the first one there is, and say so.
+      nextHole = nextCourse.holes[0];
+      const asked = n;
+      n = nextHole.number;
+      setTimeout(() => toast(`Hole ${asked} is not mapped here yet. Starting on hole ${n}.`), covered ? 3000 : 0);
+    }
     if (!nextHole)
       throw Error(
         "Hole " +
@@ -670,9 +883,12 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
     linkAtTee = fromLink;
     imagery = null;
     imageryToken++;
+    if (playAfter) mode = "play";
     renderer.planInGame = mode === "play";
+    renderer.bunkersOffThread = covered;
     crossfade();
     renderer.load(world, (mode === "map" || !world.terrainReady) && !renderer.planInGame);
+    sceneSettings.refresh();
     document.body.classList.remove("is-overview");
     renderer.setMode(visual);
     renderer.setBall(round.ball);
@@ -685,8 +901,8 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
       renderer.setMode(visual);
       calcSuggested();
     }
-    const building = !flyFrom && mode === "play" && !(fast && d.stage === "complete" && world.terrainReady);
-    if (fast && !building) trackFastLoad(sequence);
+    const building = !covered && !flyFrom && mode === "play" && !(fast && d.stage === "complete" && world.terrainReady);
+    if (fast && !building && d.stage === "complete" && world.terrainReady) trackFastLoad(sequence);
     renderer.setCamera(
       flyFrom && mode !== "map" ? "shot" : building ? "plan" : world.terrainReady && mode !== "map" ? "shot" : "plan",
       round.ball,
@@ -696,7 +912,8 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
       renderer.repaintBase?.();
       fastPill = false;
       renderer.reveal = {
-        fast: false,
+        // Under the picture nobody watches the layers appear one by one, so they do not take a second each.
+        fast: !!poster,
         want: { elev: false, buildings: false, trees: false },
         p: { elev: 0, buildings: 0, trees: 0 },
         course: 0,
@@ -731,7 +948,18 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
         if (sequence === loadSequence) finishBuild();
       }, 60);
     }
-    if (needsRefine) {
+    if (gathered) {
+      // Covered: the fetching began before the build. Anything that lands from here on rebuilds the scene as usual.
+      const after = (results) => {
+        if (sequence === loadSequence) {
+          refineDone(d, sequence, results);
+          finishBuild();
+        }
+        if (!signal.aborted) fastLoad.putCourse(d);
+      };
+      if (gathered.done) after(gathered.results);
+      else gathered.promise.then(after);
+    } else if (needsRefine) {
       item ??= {
         id: d.id,
         name: d.name,
@@ -739,6 +967,7 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
         source: { type: d.id.split("/")[0], id: +d.id.split("/")[1] },
       };
       refineCourse(d, item, signal, sequence, hole.number)
+        .then((results) => refineDone(d, sequence, results))
         .finally(() => {
           if (sequence === loadSequence) finishBuild();
           if (!signal.aborted) fastLoad.putCourse(d);
@@ -759,10 +988,28 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
         ? "Requests timed out · retry ↗"
         : "Mapping issue · details ↗" });
       hud.set((h) => ({ timings: h.timings.replace("hole geometry loading", "hole geometry unavailable") }));
-      if (renderer.overview) {
+      if (covered) {
+        // Say so in the cover, in plain words, with a course that works one click away.
+        await needIndex();
+        const said = explainFailure(e.message),
+          failed = globalIndex.find((c) => c.id === id),
+          near = nearestPlayable(globalIndex, failed?.center, id);
+        cover.fail(said.title, said.why, [
+          ...(said.retry ? [{ label: "Try again", primary: true, run: () => loadCourse(id, n, { fromLink, toTee }) }] : []),
+          ...(near && near.km < 80
+            ? [{ label: `Play ${near.course.name} (${Math.max(1, Math.round(near.km))} km away)`, primary: !said.retry, run: () => loadCourse(near.course.id, 1, { toTee: true }) }]
+            : []),
+          world && course && course.id !== id
+            ? { label: `Back to ${course.name}`, primary: !said.retry && !(near && near.km < 80), run: () => cover.off() }
+            : { label: "Play Pebble Beach", primary: !said.retry && !(near && near.km < 80), run: () => loadCourse("pebble", 1, { toTee: true }) },
+          { label: "Find another course", run: () => openSearch() },
+        ]);
+      } else if (renderer.overview) {
+        cover.off();
         toast("The map is ready, but course data could not load. Provider errors are shown in Loading details.");
         act.diagnostics();
       } else {
+        cover.off();
         openDialog("error", {
           message: e.message,
           retry: () => {
@@ -782,7 +1029,18 @@ async function loadCourse(id, n = 1, { fromLink = false } = {}) {
     }
   }
 }
-async function refineCourse(d, item, signal, sequence, holeNumber) {
+// Fetches whatever the course still lacks (every surface, this hole's ground, the course's ground, scenery, tree
+// cover) into `d`. `refresh` is called each time something lands; `ground` is a hole-terrain request already under way.
+async function refineCourse(
+  d,
+  item,
+  signal,
+  sequence,
+  holeNumber,
+  refresh = () => refreshWorld(d, sequence),
+  ground = null,
+  treeCover = null,
+) {
   const detail = async () => {
     if (d.stage !== "complete" || needsUpdate(d)) {
       const response = await requestStage(item, "features", signal, {
@@ -799,7 +1057,7 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
       d.stage = "complete";
       d.detailVersion = 4;
       cache.set(d.id, d);
-      refreshWorld(d, sequence);
+      refresh();
     }
   };
   const scenery = async () => {
@@ -824,7 +1082,7 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
     d.sceneryUpdated = true;
     record("scenery", `${additions.length} surrounding features added directly from OSM`);
     cache.set(d.id, d);
-    refreshWorld(d, sequence);
+    refresh();
   };
   const terrain = async () => {
     const h = d.holes.find((h) => h.number === holeNumber);
@@ -835,12 +1093,14 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
     delete d.terrainErrors[holeNumber];
     let value;
     try {
-      value = await fetchHoleTerrain(d, h, signal, (message) => record("elevation fallback", message));
+      value =
+        (ground?.number === holeNumber && (await ground.promise)) ||
+        (await fetchHoleTerrain(d, h, signal, (message) => record("elevation fallback", message)));
     } catch (e) {
       if (!signal.aborted) {
         d.terrainErrors[holeNumber] = e.message;
         cache.set(d.id, d);
-        refreshWorld(d, sequence);
+        refresh();
       }
       throw e;
     }
@@ -853,7 +1113,7 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
       `Mapterhorn z${value.zoom} · ${value.spacing.toFixed(2)} m tile pixels · no coarse resampling`,
       start,
     );
-    refreshWorld(d, sequence);
+    refresh();
   };
   const contextTerrain = async () => {
     if (d.terrain?.pixelOrigin || d.terrainRequestPending) return;
@@ -861,13 +1121,13 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
     signal.throwIfAborted();
     d.terrain = value;
     cache.set(d.id, d);
-    refreshWorld(d, sequence);
+    refresh();
   };
   const canopy = async () => {
     if (d.canopy) return;
     const start = performance.now();
     record("satellite cover", "Reading native 10 m tree-cover pixels directly in your browser…");
-    d.canopy = await fetchCanopy(d.boundary, signal);
+    d.canopy = (treeCover && (await treeCover)) || (await fetchCanopy(d.boundary, signal));
     signal.throwIfAborted();
     cache.set(d.id, d);
     record(
@@ -875,16 +1135,24 @@ async function refineCourse(d, item, signal, sequence, holeNumber) {
       "ESA WorldCover 2021 · 10 m grassland/tree/shrub coverage · procedural individual trees",
       start,
     );
-    if (sequence === loadSequence && course.id === d.id) {
+    if (sequence === loadSequence && world && course?.id === d.id) {
       course.canopy = d.canopy;
       world.canopy = d.canopy;
-      renderer.addTrees();
-      renderer.turfWorker?.postMessage({ type: "cover", canopy: d.canopy, focus: renderer.grassOrigin || world.tee });
-      renderer.setupLighting();
     }
   };
-  const results = await Promise.allSettled([detail(), terrain(), contextTerrain(), scenery(), canopy()]);
-  if (signal.aborted) return;
+  const results = await Promise.allSettled([
+    detail(),
+    terrain(),
+    contextTerrain(),
+    scenery(),
+    canopy().finally(() => {
+      if (sequence === loadSequence) canopyTried = sequence;
+    }),
+  ]);
+  return signal.aborted ? null : results;
+}
+function refineDone(d, sequence, results) {
+  if (!results) return;
   const errors = results.filter((x) => x.status === "rejected");
   for (const e of errors) record("background", e.reason.message);
   validateBackground(d, sequence);
@@ -925,7 +1193,7 @@ function validateBackground(d, sequence) {
   worker.postMessage({ features: d.features });
 }
 function refreshWorld(d, sequence) {
-  if (sequence !== loadSequence || course.id !== d.id) return;
+  if (sequence !== loadSequence || !world || course?.id !== d.id) return;
   if (busy || meter) {
     pendingRefresh = { d, sequence };
     return;
@@ -965,6 +1233,7 @@ function refreshWorld(d, sequence) {
   hole = course.holes.find((h) => h.number === updatedHole.number);
   world = makeWorld(course, hole, saved.edits[d.id] || {});
   world.physicsConditions = physicsControls.value;
+  coverFrames = 0;
   crossfade();
   renderer.load(world, view.type === "plan" && !renderer.planInGame);
   renderer.courseHoles = course.holes;
@@ -1087,6 +1356,17 @@ function render() {
       },
     },
     timings: `Map ${timings.map.toFixed(0)} ms · Terrain ${timings.terrain.toFixed(0)} ms · First view ${timings.playable.toFixed(0)} ms`,
+    share: (() => {
+      const text = shareLine({
+        name: course.id === "pebble" ? "Pebble Beach" : course.name,
+        hole: hole.number,
+        strokes: round.strokes,
+        complete: round.complete,
+        last: round.shots?.at(-1),
+        toPin,
+      });
+      return text ? { text, href: postURL(text, shareLink(location.href, course.id, hole.number)) } : null;
+    })(),
     lastShot: round.last
       ? {
           carry: Math.round(round.last.carry / YARD),
@@ -1152,7 +1432,8 @@ function updateSwing() {
   hud.set({
     restartDisabled,
     swing: {
-      disabled: busy || !world.terrainReady || !world.playable || course.stage !== "complete" || !hole.par,
+      disabled:
+        busy || cover.active() || !world.terrainReady || !world.playable || course.stage !== "complete" || !hole.par,
       preciseDisabled:
         busy || !world.playable || round.complete || !world.terrainReady || course.stage !== "complete" || !hole.par,
       metering: !!meter,
@@ -1177,6 +1458,7 @@ function updateSwing() {
   });
 }
 function swing() {
+  if (cover.active()) return;
   if (renderer.cameraType === "free" && !meter && !busy && mode === "play") {
     act.camera("shot");
   }
@@ -1361,7 +1643,7 @@ function openSearch() {
   searchItems = catalog;
   hud.set((h) => ({ search: { ...h.search, open: true, query: "" } }));
   renderSearch();
-  indexReady.then(() => {
+  needIndex().then(() => {
     if (hud.get().search.open) renderSearch();
   });
 }
@@ -1373,7 +1655,15 @@ function renderSearch() {
   window.requestedSearchHole = requestedHole;
   const local = catalog.map((c) => ({ ...c, search: normalize(c.name + " " + c.location) }));
   const candidates = [...local, ...globalIndex.filter((c) => !local.some((l) => l.sourceId === c.id))];
-  const items = q.trim() ? searchIndex(candidates, q, 35) : local;
+  // Courses that will open come first: the packed ones, then those with holes on the map, then the unknown; a course
+  // with no holes mapped, or a pin with no outline near it, goes last and says so.
+  const state = (c) =>
+    !c.id.includes("/") || PACKED.has(c.id) ? 0
+    : c.id.startsWith("node/") ? (outlineFor(globalIndex, c) ? 2 : 4)
+    : c.m > 0 ? 1 : c.m === 0 ? 3 : 2;
+  const items = q.trim()
+    ? searchIndex(candidates, q, 120).map((c, i) => [state(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 35).map((x) => x[2])
+    : [...local, ...popularCourses().filter((c) => !local.some((l) => l.sourceId === c.id))];
   searchItems = items;
   window.visibleCourses = items;
   hud.set((h) => ({
@@ -1382,9 +1672,9 @@ function renderSearch() {
       requestedHole,
       items: items.map((c) => ({
         id: c.id,
-        name: c.name,
         location: c.location,
-        note: c.id.startsWith("node/") ? "No course map yet" : "",
+        name: PACKED.get(c.id) || c.name,
+        note: state(c) === 4 ? "Only a pin on the map" : state(c) === 3 ? "No holes mapped yet" : "",
         holes: (cache.get(c.id)?.holes || Array.from({ length: c.holes || 0 }, (_, n) => ({ number: n + 1 }))).map((x) => x.number),
       })),
       empty: globalIndex.length
@@ -1406,7 +1696,7 @@ act.openCourse = (id, n) => {
 };
 async function globalSearch() {
   const start = performance.now();
-  await indexReady;
+  await needIndex();
   renderSearch();
   record("search", `${searchItems.length} matches from the local index`, start);
 }
@@ -2042,12 +2332,12 @@ const initialLink = readShareState(location.href);
 await loadCourse(
   initialLink.course || (initialLink.hasRoute ? "pebble" : saved.last?.course) || "pebble",
   initialLink.hole || (initialLink.hasRoute ? 1 : saved.last?.hole) || 7,
-  { fromLink: initialLink.hasRoute },
+  { fromLink: initialLink.hasRoute, toTee: !!initialLink.hole },
 );
 window.addEventListener("popstate", () => {
   const link = readShareState(location.href);
   sceneSettings.applyURL();
-  if (link.hasRoute) loadCourse(link.course || "pebble", link.hole || 1, { fromLink: true });
+  if (link.hasRoute) loadCourse(link.course || "pebble", link.hole || 1, { fromLink: true, toTee: !!link.hole });
 });
 
 // Performance overlay: press ` (backquote) to toggle. Real frame rate from rAF spacing, CPU time per

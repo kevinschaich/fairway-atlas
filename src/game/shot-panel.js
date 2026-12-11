@@ -47,9 +47,10 @@ export function shotMetrics(shot) {
   ];
 }
 export function installShotPanel() {
-  let open = true;
+  // Closed until the player opens it: on a first visit it is a table of empty readings over the middle of the course.
+  let open = false;
   try {
-    open = localStorage.getItem("fairway-shot-panel") !== "closed";
+    open = localStorage.getItem("fairway-shot-panel") === "open";
   } catch {}
   const panel = (p) => hud.set((h) => ({ shotPanel: { ...h.shotPanel, ...p } }));
   panel({ open, note: "Calculated shot results · no launch monitor connected", physics: PHYSICS_VERSION });

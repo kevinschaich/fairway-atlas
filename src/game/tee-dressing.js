@@ -28,6 +28,8 @@ function atlas(){const c=document.createElement('canvas');c.width=CELL*COLS;c.he
 function markerMesh(color){const m=new Mesh(sphereGeometry(MARKER_R,48,24),new Material({color,roughness:.28,clearcoat:1}));m.castShadow=true;return m;}
 
 let ATLAS=null;const atlasTex=()=>ATLAS??=new Texture(atlas());
+// The atlas is the same for every course: the game paints it while it waits for the map, not while it builds the scene.
+export const warmTeeDressing=()=>{atlasTex()};
 const divotMaterial=()=>new Material({map:atlasTex(),alphaTest:.5,roughness:.95,special:'divot'});
 // Ground-hugging decal geometry for a set of divots. origin: subtracted from positions (a single divot's own mesh).
 function divotGeometry(divots,H,origin={x:0,y:0,z:0}){

@@ -1,0 +1,99 @@
+way/871993734|Augusta National
+relation/3741806|Pebble Beach
+way/1019045811|St Andrews Old Course
+relation/1783123|TPC Sawgrass
+way/1358696570|Pinehurst No. 2
+way/35679036|Torrey Pines South
+relation/6174192|Oakmont
+way/689056680|Shinnecock Hills
+way/36435651|Cypress Point
+way/205111637|Whistling Straits
+relation/17647608|Kiawah Ocean Course
+way/78134737|Royal County Down
+way/1459805268|Carnoustie Championship
+way/101336384|Muirfield
+relation/4180358|Royal Melbourne
+way/362513477|Bandon Dunes
+way/122734591|Winged Foot
+way/225722010|Merion East
+way/44652700|Riviera
+way/1413316756|Royal Portrush Dunluce
+way/25720345|Royal Birkdale
+way/18080206|Royal Troon Old
+way/46421398|Turnberry
+way/155010530|Royal Liverpool
+way/6084940|Royal Lytham & St Annes
+relation/19920899|Ballybunion
+way/233132474|Lahinch Old
+way/102270514|Royal Dornoch
+way/636044440|Kingsbarns
+way/237391513|Valderrama
+relation/4813858|Harbour Town
+relation/5462405|Bay Hill
+way/78388948|TPC Scottsdale Stadium
+way/877659537|Quail Hollow
+way/907803844|Congressional
+way/143789356|Medinah
+way/231394152|Oak Hill East
+way/39835869|Baltusrol
+way/1417078425|Olympic Club Lake
+way/281477606|Spyglass Hill
+way/26787026|Chambers Bay
+way/172725497|Erin Hills
+relation/12152889|Kapalua Plantation
+way/675110718|Sand Hills
+way/28989103|National Golf Links of America
+way/191740591|Fishers Island
+way/125329140|Seminole
+way/820204638|Pine Valley
+way/293247450|Crystal Downs
+way/778336759|Prairie Dunes
+relation/19140582|Southern Hills
+relation/14059170|Oakland Hills
+way/91905528|Inverness Club
+way/25587469|East Lake
+way/59737644|Valhalla
+relation/9892305|Hazeltine
+relation/337418|Muirfield Village
+way/27865544|Colonial
+relation/15410213|Sunningdale
+way/22911115|Wentworth
+way/22084377|Walton Heath
+way/676091202|Cabot Cliffs
+relation/13189122|Cape Kidnappers
+way/31015685|Kingston Heath
+way/194005453|Barnbougle Dunes
+way/1351613365|Streamsong Red and Blue
+way/98834098|Shadow Creek
+relation/13921737|Pasatiempo
+relation/3567134|Half Moon Bay Old
+way/56135439|Los Angeles Country Club
+way/246543234|Castle Stuart
+way/269353306|Gleneagles
+way/116920251|Cruden Bay
+way/44698834|North Berwick
+relation/12095589|Prestwick
+way/28277942|Portmarnock
+way/31367056|Old Head
+way/351897616|Tralee
+way/135746746|Waterville
+relation/13264416|Marco Simone
+way/359502813|Emirates Majlis
+relation/2244379|Yas Links
+way/32750754|Sentosa Serapong
+way/27459421|Liberty National
+relation/1564163|Trump National Doral
+relation/4091841|TPC River Highlands
+way/115557910|Royal Porthcawl
+way/6225692|Royal Aberdeen
+way/250869978|St Andrews Castle Course
+relation/3569007|Bel-Air
+way/676428903|Wolf Creek
+way/47154775|Fancourt Links
+relation/11020310|Leopard Creek
+way/237641600|Kasumigaseki
+way/138736088|Hirono
+way/30391822|Machrihanish
+way/301551447|Sea Island Seaside
+way/290619725|Le Golf National
+way/362513476|Bandon Trails

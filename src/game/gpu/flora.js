@@ -315,17 +315,23 @@ export function placeFlora(w,box,localeName,waterLevel=0){
 
 // Native grass (fescue) stands: broad continuous patches in the rough, kept off the cut edge of every playing line.
 // Returned as an NxN coverage grid over the terrain box; the GPU blade system grows kind 8 (fescue) wherever it wins.
+// vnoise for a scan along a row: the same arithmetic, so the same values, but the four lattice hashes (a sine each) are
+// only recomputed when the sample moves into another lattice cell. One instance per noise scale.
+const rowNoise=()=>{let cx=NaN,cz=NaN,a=0,b=0,c=0,d=0;const h=(i,j)=>{const n=Math.sin(i*127.1+j*311.7)*43758.5453;return n-Math.floor(n)};
+ return(x,z)=>{const xi=Math.floor(x),zi=Math.floor(z),fx=x-xi,fz=z-zi,u=fx*fx*(3-2*fx),v=fz*fz*(3-2*fz);if(xi!==cx||zi!==cz){cx=xi;cz=zi;a=h(xi,zi);b=h(xi+1,zi);c=h(xi,zi+1);d=h(xi+1,zi+1);}return lerp(lerp(a,b,u),lerp(c,d,u),v)}};
+export const _rowNoise=rowNoise,_vnoise=(x,z)=>vnoise(x,z);
 export function fescueField(w,box,N=2048,localeName='parkland',unmapped=null){const coastal=['oceanside','heathland','tropical'].includes(localeName);const L=LOCALES[localeName]||LOCALES.parkland;const cover=Math.min(1,(L.fescue??.5));
  const routes=(w.courseRoutes||[{route:w.route||[]}]).map(h=>h.route).filter(r=>r&&r.length>1);
  // distance to the nearest playing line on a coarse grid (smooth field -> bilinear is exact enough), noise at full resolution
  const G=128,gc=box.size/G,dist=new Float32Array((G+1)*(G+1)),slope=new Float32Array((G+1)*(G+1));
  for(let j=0;j<=G;j++)for(let i=0;i<=G;i++){const x=box.x+i*gc,z=box.z+j*gc;let d=1e9;if(coastal){const e=3;const gx=(w.elevation(x+e,z)-w.elevation(x-e,z))/(2*e),gz=(w.elevation(x,z+e)-w.elevation(x,z-e))/(2*e);slope[j*(G+1)+i]=Math.hypot(gx,gz);}for(const r of routes)for(let k=1;k<r.length;k++)d=Math.min(d,segmentDistance({x,z},r[k-1],r[k]));dist[j*(G+1)+i]=d;}
  const out=new Float32Array(N*N);const cell=box.size/N;const lo=.6-.14*cover;
+ const n48=rowNoise(),n15=rowNoise(),n3=rowNoise(),n26=rowNoise(),n7=rowNoise();
  for(let j=0;j<N;j++){const z=box.z+(j+.5)*cell,gz=(j+.5)/N*G,jz=Math.min(G-1,Math.floor(gz)),fz=gz-jz;
-  for(let i=0;i<N;i++){const x=box.x+(i+.5)*cell;const f=vnoise(x/48+3.1,z/48+7.7)*.62+vnoise(x/15+1.3,z/15)*.28+vnoise(x/3.1,z/3.1+5.)*.1;const um=coastal;if(f<lo-.04&&!um)continue;
+  for(let i=0;i<N;i++){const x=box.x+(i+.5)*cell;const f=n48(x/48+3.1,z/48+7.7)*.62+n15(x/15+1.3,z/15)*.28+n3(x/3.1,z/3.1+5.)*.1;const um=coastal;if(f<lo-.04&&!um)continue;
    const gx=(i+.5)/N*G,ix=Math.min(G-1,Math.floor(gx)),fx=gx-ix;const a=dist[jz*(G+1)+ix],b=dist[jz*(G+1)+ix+1],c=dist[(jz+1)*(G+1)+ix],e=dist[(jz+1)*(G+1)+ix+1];
-   const d=lerp(lerp(a,b,fx),lerp(c,e,fx),fz);const off=(um?7:10)+(um?15:22)*vnoise(x/26+9.1,z/26+2.3);let cv=smoothstep(lo-.04,lo+.04,f);
+   const d=lerp(lerp(a,b,fx),lerp(c,e,fx),fz);const off=(um?7:10)+(um?15:22)*n26(x/26+9.1,z/26+2.3);let cv=smoothstep(lo-.04,lo+.04,f);
    /* coastal courses: unmapped slopes (bluffs, banks, dune faces outside every mapped polygon) grow native grass, broken up by the same noise */
-   if(um){const sl=lerp(lerp(slope[jz*(G+1)+ix],slope[jz*(G+1)+ix+1],fx),lerp(slope[(jz+1)*(G+1)+ix],slope[(jz+1)*(G+1)+ix+1],fx),fz);cv=Math.max(cv,smoothstep(.07,.15,sl)*smoothstep(.3,.44,f+.08*vnoise(x/7,z/7)));}   /* any rolling ground on a coastal course (fairways/tees/greens are never fescue: only rough is converted) */
+   if(um){const sl=lerp(lerp(slope[jz*(G+1)+ix],slope[jz*(G+1)+ix+1],fx),lerp(slope[(jz+1)*(G+1)+ix],slope[(jz+1)*(G+1)+ix+1],fx),fz);cv=Math.max(cv,smoothstep(.07,.15,sl)*smoothstep(.3,.44,f+.08*n7(x/7,z/7)));}   /* any rolling ground on a coastal course (fairways/tees/greens are never fescue: only rough is converted) */
    out[j*N+i]=cv*smoothstep(off,off+8,d);   /* wandering set-back from the line, never a ruled edge */   /* wandering set-back from the line, never a ruled edge */}}
  return out;}

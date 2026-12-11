@@ -1,5 +1,5 @@
 import { readShareState, updateShareURL, validDate } from "./share-state.js";
-import { DEFAULT_LIGHTING } from "./lighting-settings.js";
+import { seasonDate } from "./lighting-settings.js";
 import { hud, act } from "./hud.js";
 export function installSceneSettings(renderer) {
   let shareTimer;
@@ -16,12 +16,17 @@ export function installSceneSettings(renderer) {
     const clean = {};
     for (const [k, [min, max]] of Object.entries(limits))
       if (Number.isFinite(saved[k])) clean[k] = Math.max(min, Math.min(max, saved[k]));
-    if (validDate(saved.date)) clean.date = saved.date;
+    // Only a date the player picked is kept: older versions saved the day of the visit along with any other setting.
+    if (saved.dateChosen && validDate(saved.date)) {
+      clean.date = saved.date;
+      clean.dateChosen = true;
+    }
     renderer.setLighting(clean);
   }
   function refresh() {
     const s = renderer.lighting;
-    hud.set({ lighting: { date: s.date, clouds: s.clouds } });
+    const geo = renderer.world?.toGeo(renderer.world.tee);
+    hud.set({ lighting: { date: s.date || seasonDate(geo?.[1]), clouds: s.clouds } });
   }
   function apply(value) {
     renderer.setLighting(value);
@@ -32,7 +37,7 @@ export function installSceneSettings(renderer) {
     } catch {}
   }
   act.setDate = (date) => {
-    if (validDate(date)) apply({ date });
+    if (validDate(date)) apply({ date, dateChosen: true });
   };
   act.setClouds = (clouds) => apply({ clouds });
   act.settings = (open) => hud.set((h) => ({ settingsOpen: open ?? !h.settingsOpen }));
@@ -45,5 +50,5 @@ export function installSceneSettings(renderer) {
     refresh();
   }
   applyURL();
-  return { applyURL };
+  return { applyURL, refresh };
 }

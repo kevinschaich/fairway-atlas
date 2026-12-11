@@ -14,7 +14,7 @@ import {GpuTimer,GpuMemory} from './timing.js';
 import {Terrain} from './terrain.js';
 import {fastLoad} from '../fast-load.js';
 import {MatCache} from './matcache.js';
-import {LIP,lipGeometry,bunkerGeometry} from './lip.js';
+import {LIP,lipGeometry,bunkerGeometry,bunkersReady,prebuildBunkers} from './lip.js';
 // Colour grade targets from 8 Ghost of Tsushima 4K frames (dist/…/ghost-of-tsushima-lighting): mean chroma ~8, L* p5 ~7 / p50 ~32.
 import {DEFAULT_KEYS,gradeAt,wbGains,dayPos} from './grade.js';
 // Colour grade: keyframed over the time of day (gpu/grade.js); backend.gradeKeys is set by Visual debug > Grade.
@@ -27,6 +27,7 @@ import {FLORA,IMPOSTOR_WGSL} from './flora-shader.js';
 import {bakeFoliageAtlas,ATLAS_PX} from './foliage-atlas.js';
 
 const KIND={rough:1,fairway:2,green:3,tee:4,bunker:5,water:6,wood:7,scrub:8,bare_rock:9,sand:10};
+import {aerialCovers,aerialBlank} from '../aerial.js';
 // effects whose shading runs inside the terrain pass, as their kill bits (renderer.applyGpuEffects); the timing probe
 // measures each one by drawing the terrain once without it
 export const GpuProbeBits={surfaceDetail:(1<<6)|(1<<7)|(1<<8)|(1<<10),ao:(1<<1)|(1<<9),shadows:(1<<0)|(1<<2),terrainShadows:1<<3,clouds:1<<4,atmosphere:1<<5};
@@ -164,6 +165,9 @@ export class GpuBackend{
    // uber-shader for a start-up fallback took so long the Metal compiler service kept crashing)
    // ground permutations per effect set, compiled in the background the first time a set is used (the generic pipelines
    // draw meanwhile), then cached for the session
+   // true once the ground's own shaders for the effects in use are compiled (until then the generic pipeline draws it
+   // as flat grey: seconds on a first visit in Safari). The cover over a first load waits for this.
+   this.groundCompiled=()=>{const e=this.fxPipes.get((this.effectMask||0)>>>0);return !!(e&&(e.def||e.ready));};
    this.fxPipes=new Map();this.groundPipesFor=mask=>{let e=this.fxPipes.get(mask);if(!e){e={ready:false};this.fxPipes.set(mask,e);
      const A0=(desc)=>(this._cq=(this._cq||Promise.resolve()).catch(()=>{}).then(()=>d.createRenderPipelineAsync(desc)));
      Promise.all([...[0,1,2].map(k=>A0(terrDesc(k,mask))),A0(sandDesc(mask))]).then(p=>{e.terr=p.slice(0,3);e.sand=p[3];e.ready=true;}).catch(err=>{console.warn('ground permutation: retrying',mask,err?.message);setTimeout(()=>this.fxPipes.delete(mask),3000);});
@@ -289,13 +293,18 @@ export class GpuBackend{
   const lg=sv=>this.dev.createBindGroup({layout:this.lumaBGL,entries:[{binding:0,resource:sv},{binding:1,resource:this.clampSamp}]});this.lumaBG=lg(srcV(0));this.lumaBG1=taa?lg(srcV(1)):null;
   const pg=sv=>this.dev.createBindGroup({layout:this.postBGL,entries:[{binding:0,resource:sv},{binding:1,resource:this.clampSamp},{binding:2,resource:{buffer:this.postBuf}},{binding:3,resource:lv(0)},{binding:5,resource:this.lumTex.createView()},{binding:6,resource:this.volRaysF.createView()},{binding:7,resource:this.volCloudF.createView()},{binding:8,resource:this.depth.createView()},{binding:9,resource:{buffer:this.compU}}]});this.postGroup=pg(srcV(0));this.postGroup1=taa?pg(srcV(1)):null;}}
  // ------------------------------------------------------------------ world resources
+ attachBunkers(w,bx){{this.strip=null;this.bunkerRibbon=null;if(bx){const bg=bunkerGeometry(w,bx);if(bg.sand.count){const mk=(arr)=>{const b=this.dev.createBuffer({size:arr.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.dev.queue.writeBuffer(b,0,arr);return b;};
+   const es=bg.sand;this.strip={pos:mk(es.pos),nrm:mk(es.nrm),uv:mk(es.uv),col:mk(es.col),inst:mk(new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])),count:es.count};}this.bunkerRibbon=bg.ribbon;this.terrain.setBunkers(bg.sand.count?bg.sand.pos:null,this.maskBox);}else this.terrain.setBunkers(null);}
+  {const g0=lipGeometry(w,this.sdfInfo),rb=this.bunkerRibbon;const g=rb&&rb.length?(()=>{const o=new Float32Array(g0.length+rb.length);o.set(g0);o.set(rb,g0.length);return o})():g0;this.lipCount=g.length/6;if(g.length){this.lipBuf=this.dev.createBuffer({size:g.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.dev.queue.writeBuffer(this.lipBuf,0,g);}}}
  syncWorld(){const o=this.o,w=o.world;if(!w||!o.terrainBox)return;
   const box=o.terrainBox,key=[box.x,box.z,box.size,o.generation].join('|');
   const baseImg=o.terrain?.material?.map?.image;
   const baseVer=o.terrain?.material?.map?.version;if(baseImg&&(this.baseSrc!==baseImg||this.baseVer!==baseVer)){this.baseSrc=baseImg;this.baseVer=baseVer;this.base=this.imageTexture(baseImg,true,this.base);this.frameBG=null;}
-  if(this.worldKey!==key){this.worldKey=key;this.paintKinds();{this.strip=null;this.bunkerRibbon=null;const bx=this.sdfInfo?.box;if(bx){const bg=bunkerGeometry(w,bx);if(bg.sand.count){const mk=(arr)=>{const b=this.dev.createBuffer({size:arr.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.dev.queue.writeBuffer(b,0,arr);return b;};
-   const es=bg.sand;this.strip={pos:mk(es.pos),nrm:mk(es.nrm),uv:mk(es.uv),col:mk(es.col),inst:mk(new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])),count:es.count};}this.bunkerRibbon=bg.ribbon;this.terrain.setBunkers(bg.sand.count?bg.sand.pos:null,this.maskBox);}else this.terrain.setBunkers(null);}
-  {const g0=lipGeometry(w,this.sdfInfo),rb=this.bunkerRibbon;const g=rb&&rb.length?(()=>{const o=new Float32Array(g0.length+rb.length);o.set(g0);o.set(rb,g0.length);return o})():g0;this.lipCount=g.length/6;if(g.length){this.lipBuf=this.dev.createBuffer({size:g.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.dev.queue.writeBuffer(this.lipBuf,0,g);}}this.loadSatellite();this.heightDirty=true;this.frameBG=null;}
+  if(this.worldKey!==key){this.worldKey=key;this.paintKinds();const bx=this.sdfInfo?.box;
+   // Under the cover of a first load the bunkers are built in a worker and attached when they land (bunkersBusy until then).
+   if(bx&&o.bunkersOffThread&&!bunkersReady(w,bx)){this.attachBunkers(w,null);this.bunkersBusy=(this.bunkersBusy||0)+1;const t0=performance.now();prebuildBunkers(w,bx).then(ok=>{this.bunkersBusy--;globalThis.__tl?.push([Math.round(performance.now()),`bunkers: built ${ok?'in a worker':'here'} (${Math.round(performance.now()-t0)} ms)`]);if(this.worldKey===key&&o.world===w){this.attachBunkers(w,bx);this.heightDirty=true;this.frameBG=null;o.installSandFloor?.();}});}
+   else this.attachBunkers(w,bx);
+   this.loadSatellite();this.heightDirty=true;this.frameBG=null;}
   const groundCount=this.groundMeshes().length;if(groundCount!==this.groundCount){this.groundCount=groundCount;this.heightDirty=true;}
  }
  groundMeshes(){const out=[];this.o.group?.traverse(m=>{if(m.isMesh&&m.material?.kind==='ground'&&m.geometry?.attributes?.position)out.push(m)});return out;}
@@ -312,7 +321,9 @@ export class GpuBackend{
   const t=this.dev.createTexture({size:[N,N],format:'r8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});this.dev.queue.writeTexture({texture:t},r,{bytesPerRow:N},[N,N]);this.kind=t;this.frameBG=null;this.upgradeKinds(r,N,box,sc,t);}
  // rough -> native fescue (kind 8): ~1 s of CPU (fescue field + two distance transforms), so it comes from the derived cache when
  // it can. Frames before it lands draw plain rough; then the kind texture is rewritten and the mask-dependent maps rebuild.
- async upgradeKinds(r,N,box,sc,t){const w=this.o.world,wk=this.worldKey,P=GpuBackend.prototype;
+ // kindsBusy: the fescue pass is still to land (the cover over a first load waits for it, so the rough never changes colour in view)
+ async upgradeKinds(...a){this.kindsBusy=(this.kindsBusy||0)+1;try{await this.upgradeKindsNow(...a)}finally{this.kindsBusy--}}
+ async upgradeKindsNow(r,N,box,sc,t){const w=this.o.world,wk=this.worldKey,P=GpuBackend.prototype;
   const feat=JSON.stringify(w.features.filter(f=>f.closed).map(f=>[f.kind,f.points,f.innerPoints||0]));
   const key='fescue:'+await fastLoad.hash([P.paintKinds,P.fescueKinds,fescueField,edt,JSON.stringify(KIND),box.x,box.z,box.size,N,this.floraLocale(),feat].join('|'));
   const hit=await fastLoad.getDerived(key);if(wk!==this.worldKey||this.kind!==t)return;
@@ -380,10 +391,14 @@ export class GpuBackend{
      for(const q of f.points){need=Math.max(need,(Math.abs(q[0]-cx)+.5)/(.5-.08),(Math.abs(q[1]-cz)+.5)/(.5-.08));}}
     if(need<=size+1e-3)break;size=Math.min(640,need+2);}}
   this.maskBox=[cx-size/2,cz-size/2,size];this.maskDetail=up(this.maskData({x:cx-size/2,z:cz-size/2,size},BUDGET.maskDetail,true),BUDGET.maskDetail,this.maskDetail);this.frameBG=null;}
+ // The aerial photo is the US survey (NAIP). Anywhere else the server answers with a black picture, which used to be blended
+ // into the ground as if it were a photo and left every fairway, tee and green outside the US nearly black.
  async loadSatellite(){const o=this.o,w=o.world,box=o.terrainBox,key=this.worldKey;this.satReady=0;
   try{const N=4000,sw=w.toGeo({x:box.x,z:box.z+box.size}),ne=w.toGeo({x:box.x+box.size,z:box.z});
+   if(!aerialCovers((sw[1]+ne[1])/2,(sw[0]+ne[0])/2))return;
    const url='https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage?'+new URLSearchParams({bbox:[...sw,...ne].join(','),bboxSR:'4326',imageSR:'4326',size:`${N},${N}`,format:'jpg',f:'image',adjustAspectRatio:'false'});
    const res=await fetch(url,{mode:'cors',credentials:'omit'});if(!res.ok)throw Error('NAIP '+res.status);const bmp=await createImageBitmap(await res.blob());if(key!==this.worldKey)return;
+   {const c=new OffscreenCanvas(64,64),g=c.getContext('2d',{willReadFrequently:true});g.drawImage(bmp,0,0,64,64);if(aerialBlank(g.getImageData(0,0,64,64).data)){bmp.close?.();return;}}
    this.sat=this.imageTexture(bmp,true,this.sat);this.satBox=[box.x,box.z,box.size];this.satReady=1;this.satFade=0;this.frameBG=null;}catch(e){console.warn('GPU satellite:',e.message)}}
  bakeHeight(){const d=this.dev,box=this.o.terrainBox,N=BUDGET.heightBake(box.size),meshes=this.groundMeshes();if(!meshes.length)return;
   const reuse=this.heightSize===N&&this.heightOwned;const tex=reuse?this.height:d.createTexture({size:[N,N],format:'r32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
@@ -554,7 +569,7 @@ export class GpuBackend{
   const tR=[.046,.108,.265],tO=[.0098,.028,.0013],tM=.02+.13*hz;const E0=[4.4,4.1,3.8];
   const hor=Math.min(1,Math.max(0,(eDeg+2)/3));const sun=E0.map((e,i)=>1.7*e*Math.exp(-(tR[i]+tO[i]+tM)*am*.62)*hor);this.sunRGB=sun;
   f.set([sun[0],sun[1],sun[2],hz],40);
-  const mist=Math.min(1,hz*.9*(0.6+0.4*Math.max(0,1-Math.max(eDeg,0)/25)));f.set([0,0,0,this.noClouds?0:(o.lighting?.clouds??.35)],44);f.set([o.grassMode==='hybrid'?1:0,(o.canopyStyle??0)+(this.fastLighting?100:0),this.debugGrass??0,mist],48);
+  const mist=Math.min(1,hz*.9*(0.6+0.4*Math.max(0,1-Math.max(eDeg,0)/25)));f.set([o.water?.pond?1:0,0,0,this.noClouds?0:(o.lighting?.clouds??.35)],44);if(this.terrain)this.terrain.pond=!!o.water?.pond;f.set([o.grassMode==='hybrid'?1:0,(o.canopyStyle??0)+(this.fastLighting?100:0),this.debugGrass??0,mist],48);
   const box=o.terrainBox||{x:0,z:0,size:1};f.set([box.x,box.z,box.size,o.water?.level??0],52);f.set([this.w,this.h,1/this.w,1/this.h],56);
   const wv=o.world?.wind||{x:.7,z:.3,speed:3};const wd=Math.hypot(wv.x||.7,wv.z||.3)||1;f.set([(wv.x||.7)/wd,(wv.z||.3)/wd,Math.min(1,(o.world?.windSpeed??3.5)/8)*.35+.08,.5+.5*Math.sin(time*.7)],60);
   f.set(frustum(vp),64);const sb=this.satBox||[0,0,1];f.set([sb[0],sb[1],sb[2],this.satReady?1:0],88);

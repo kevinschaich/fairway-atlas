@@ -28,13 +28,16 @@ export class GpuTimer{
 
 const BPP={r8unorm:1,rg8unorm:2,rgba8unorm:4,'rgba8unorm-srgb':4,bgra8unorm:4,'bgra8unorm-srgb':4,r16float:2,rg16float:4,rgba16float:8,r32float:4,rg32float:8,rgba32float:16,depth32float:4,depth24plus:4,'depth24plus-stencil8':4,r32uint:4,rgba32uint:16,rg11b10ufloat:4};
 export class GpuMemory{
- constructor(dev){this.live=new Map();this.byKey=new Map();
-  const site=()=>{const s=(new Error().stack||'').split('\n').slice(3).find(l=>!/timing\.js/.test(l))||'';const m=s.match(/(?:at\s+)?([\w$.<>]*)\s*\(?[^()]*\/([\w.-]+\.js):(\d+)/);return m?`${m[2]}:${m[3]}${m[1]&&m[1]!=='at'?' '+m[1]:''}`:'unknown'};
-  const add=(obj,bytes,kind,label)=>{const key=(label?label+' · ':'')+kind+' @ '+site();this.live.set(obj,{bytes,key});const e=this.byKey.get(key)||{bytes:0,count:0};e.bytes+=bytes;e.count++;this.byKey.set(key,e);
-   const d0=obj.destroy.bind(obj);obj.destroy=()=>{const r=this.live.get(obj);if(r){this.live.delete(obj);const e2=this.byKey.get(r.key);if(e2){e2.bytes-=r.bytes;e2.count--;if(e2.count<=0)this.byKey.delete(r.key);}}return d0();};};
+ constructor(dev){this.live=new Map();
+  // The creation site is read from a stack trace. Formatting one costs far more than capturing it, and a load makes
+  // hundreds of buffers, so the trace is kept unformatted and only read when someone opens the tally (top()).
+  const add=(obj,bytes,kind,label)=>{this.live.set(obj,{bytes,kind,label,at:new Error()});
+   const d0=obj.destroy.bind(obj);obj.destroy=()=>{this.live.delete(obj);return d0();};};
   const ct=dev.createTexture.bind(dev);dev.createTexture=(desc)=>{const t=ct(desc);try{const s=desc.size,w=s.width??s[0],h=s.height??s[1]??1,l=s.depthOrArrayLayers??s[2]??1;const mips=desc.mipLevelCount||1;
    add(t,w*h*l*(BPP[desc.format]||4)*(mips>1?4/3:1)*(desc.sampleCount||1),'texture '+desc.format+' '+w+'×'+h+(l>1?'×'+l:''),desc.label)}catch{}return t};
   const cb=dev.createBuffer.bind(dev);dev.createBuffer=(desc)=>{const b=cb(desc);try{if(!(desc.usage&GPUBufferUsage.MAP_READ))add(b,desc.size,'buffer',desc.label)}catch{}return b};}
  total(){let t=0,n=0;for(const v of this.live.values()){t+=v.bytes;n++}return {bytes:t,count:n}}
- top(k=12){return [...this.byKey.entries()].sort((a,b)=>b[1].bytes-a[1].bytes).slice(0,k)}
+ static site(err){const s=(err.stack||'').split('\n').slice(2).find(l=>!/timing\.js/.test(l))||'';const m=s.match(/(?:at\s+)?([\w$.<>]*)\s*\(?[^()]*\/([\w.-]+\.js):(\d+)/);return m?`${m[2]}:${m[3]}${m[1]&&m[1]!=='at'?' '+m[1]:''}`:'unknown'}
+ top(k=12){const byKey=new Map();for(const v of this.live.values()){if(v.key===undefined){v.key=(v.label?v.label+' · ':'')+v.kind+' @ '+GpuMemory.site(v.at);v.at=null;}const e=byKey.get(v.key)||{bytes:0,count:0};e.bytes+=v.bytes;e.count++;byKey.set(v.key,e);}
+  return [...byKey.entries()].sort((a,b)=>b[1].bytes-a[1].bytes).slice(0,k)}
 }

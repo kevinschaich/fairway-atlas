@@ -3,6 +3,7 @@ import {asset} from './asset.js';
 // land cover, map tiles). Installs a fetch wrapper in whichever context imports it (the page and
 // each data worker). Uses the browser Cache Storage API; nothing is stored on a server.
 // Key = method + URL + Range + body, so POSTed Overpass queries and GeoTIFF byte ranges cache too.
+export const SHORT_LIVED=/\/api\/sas\/|[?&](sig|token)=/i;
 const TTL=24*3600e3,STORE='fairway-net-v1',HOST='https://fairway-cache.invalid/';
 const g=globalThis;
 if(!g.__fairwayNetCache&&typeof g.fetch==='function'&&g.caches){
@@ -18,7 +19,9 @@ if(!g.__fairwayNetCache&&typeof g.fetch==='function'&&g.caches){
   const keyUrl=/\.blob\.core\.windows\.net\//.test(url)?url.split('?')[0]:url;// SAS tokens rotate; the blob itself doesn't
   const key=HOST+await hash(method+' '+keyUrl+' '+(headers.get('range')||'')+' '+body);const c=await open();
   // Bundled snapshot (published builds): serve recorded responses from files shipped next to the app.
-  const snap=await snapshotIndex();const hit0=snap?.[key.slice(HOST.length)];
+  // An access token is never served from the snapshot: it expires within a day, and a recorded one made every
+  // tree-cover read fail (HTTP 403) from the day after the snapshot was taken.
+  const snap=SHORT_LIVED.test(url)?null:await snapshotIndex();const hit0=snap?.[key.slice(HOST.length)];
   if(hit0){try{const r=await raw(asset('snapshot/'+key.slice(HOST.length)));if(r.ok){const h=new Headers();if(hit0.t)h.set('content-type',hit0.t);if(hit0.cr)h.set('content-range',hit0.cr);return new Response(await r.arrayBuffer(),{status:hit0.s||200,headers:h})}}catch{}}
   if(c){try{const hit=await c.match(key);if(hit&&Date.now()-Number(hit.headers.get('x-cached-at')||0)<TTL){const h=new Headers(hit.headers);const status=Number(h.get('x-status')||200);h.delete('x-cached-at');h.delete('x-status');g.__netCacheHits=(g.__netCacheHits||0)+1;return new Response(await hit.arrayBuffer(),{status,headers:h})}}catch{}}
   const res=await raw(input,init);
@@ -28,4 +31,4 @@ if(!g.__fairwayNetCache&&typeof g.fetch==='function'&&g.caches){
  // Drop expired entries once per session so the store never grows without bound.
  setTimeout(async()=>{try{const c=await open();if(!c)return;for(const req of await c.keys()){const r=await c.match(req);if(!r||Date.now()-Number(r.headers.get('x-cached-at')||0)>=TTL)await c.delete(req)}}catch{}},15000);
 }
-export {};
+

@@ -6,7 +6,7 @@ struct Frame{
  camPos:vec4f,      // xyz, w=time (s)
  sunDir:vec4f,      // xyz toward sun, w=exposure
  sunColor:vec4f,    // rgb radiance, w=haze
- skyZenith:vec4f, skyHorizon:vec4f,
+ skyZenith:vec4f, skyHorizon:vec4f,   // skyZenith.x: 1 = the water is a pond (inland, calm, mapped extent only), 0 = sea
  box:vec4f,         // terrain box x,z,size, water level
  res:vec4f,         // w,h,1/w,1/h
  wind:vec4f,        // dir.xy, strength, gust
@@ -155,8 +155,15 @@ fn roughMottle(xz:vec2f,fp:f32)->f32{if(pk(19u)){return 1.;}let n=f32(textureDim
  let a=tnd(xz/2.5,max(log2(fp*n/2.5),0.)).r;let g=tnd(xz/4.1+vec2f(.37,.71),max(log2(fp*n/4.1)+1.,0.)).a;
  return 1.+.44*(a-.5)+.34*(g-.5);}
 fn groundAO(xz:vec2f)->vec2f{return cubicTex(aoMap,boxUV(xz)).rg;}
-// seabed: ground that is mapped as water or sits at sea level is pushed down so the ocean surface covers it cleanly
-fn seabedDrop(xz:vec2f)->f32{let w=max(smoothstep(.35,.65,surfMask(xz).b),1.-smoothstep(F.box.w+.2,F.box.w+.9,groundH0(xz)));return w*5.;}
+// seabed: ground that is mapped as water or sits at sea level is pushed down so the water surface covers it cleanly.
+// seabedMask: how much of the point is water (0..1). seabedDrop: how far its ground is pushed down (m).
+fn seabedMask(xz:vec2f)->f32{let m=smoothstep(.35,.65,surfMask(xz).b);if(F.skyZenith.x>.5){return m;}   /* a pond is only where it is mapped: low ground beside it stays ground */
+ return max(m,1.-smoothstep(F.box.w+.2,F.box.w+.9,groundH0(xz)));}
+// The sea drops 5 m. Inland water is one level sheet for the whole course, so its bed goes just under that sheet, and only
+// where the mapped water lies near it: a creek falls along its length, and a stretch that stands well above the sheet keeps
+// its ground and shows as painted water (dropping it 5 m cut a canyon with dark walls along every such stretch).
+fn seabedDrop(xz:vec2f)->f32{let w=seabedMask(xz);if(F.skyZenith.x<.5){return w*5.;}if(w<=0.){return 0.;}
+ let g=groundH0(xz)-F.box.w;return w*clamp(g+.45,0.,5.)*(1.-smoothstep(1.5,1.8,g));}   /* a short hand-over: a half-dropped bed is a dry, shadowed trench */
 fn groundH(xz:vec2f)->f32{return groundH0(xz)+reliefAt(xz);}
 // raw terrain from the baked height map (no course micro-relief), cubic B-spline over 4x4 texels
 fn hL(i:vec2i,m:i32)->f32{return textureLoad(heightMap,clamp(i,vec2i(0),vec2i(m)),0).r;}
