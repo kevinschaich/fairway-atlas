@@ -47,6 +47,7 @@ for (const url of urls) {
   await browser.close();
   const hosts = {};
   for (const e of entries) {
+    if (e.host === "planetarycomputer.microsoft.com") continue; // an access token expires within a day: never record one
     const data = Buffer.from(e.d, "base64");
     hosts[e.host] = (hosts[e.host] || 0) + 1;
     if (!index[e.k]) { added++; bytes += data.length; }

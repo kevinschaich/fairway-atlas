@@ -16,7 +16,9 @@ export function teeMarkers(f,anchor,aim){const ax=Math.cos(aim),az=Math.sin(aim)
  return {tee:f.id,aim,anchor:{x:anchor.x,z:anchor.z},left:{x:anchor.x-sx*l,z:anchor.z-sz*l},right:{x:anchor.x+sx*r,z:anchor.z+sz*r},span:[-l,r]};}
 // options.tee: the teeing position on the current hole (markers line up with it); other tees use their centroid
 export function createTeeDivots(features,routes=[],options={}){
- const marks=[],markers=[];for(const f of features.filter(f=>f.kind==='tee'&&f.closed)){
+ const marks=[],markers=[],grid=new Map(),C=.11,cellKey=(x,z)=>Math.floor(x/C)+','+Math.floor(z/C);
+ const near=d=>{const i=Math.floor(d.x/C),j=Math.floor(d.z/C);for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){const l=grid.get((i+a)+','+(j+b));if(l)for(const m of l)if(Math.hypot(m.x-d.x,m.z-d.z)<.11)return true;}return false};
+ for(const f of features.filter(f=>f.kind==='tee'&&f.closed)){
   const rng=rngFor(f.id);
   const cx=f.points.reduce((s,p)=>s+p[0],0)/f.points.length,cz=f.points.reduce((s,p)=>s+p[1],0)/f.points.length;
   const set=options.sets?.get(f.id),here=options.tee&&pointIn([options.tee.x,options.tee.z],f.points);let aim=here&&options.axis!=null?options.axis:set?.axis??teeAim(f,routes,cx,cz);if(aim===null)aim=rng()*Math.PI;   // current tee: the ball-to-first-aim-point axis; other tees: their hole's opening leg
@@ -33,9 +35,9 @@ export function createTeeDivots(features,routes=[],options={}){
    const kind='open';rng();   // every scrape is dug out: bare soil below the turf
    const d={x,z,angle,length:.055+rng()*.05,width:.022+rng()*.014,depth:.014+rng()*.018,tee:f.id,kind,variant:Math.floor(rng()*4)};
    if(!Array.from({length:12},(_,i)=>{const a=i*Math.PI/6,u=Math.cos(a)*d.length*.7,v=Math.sin(a)*d.width*.7;return pointIn([d.x+u*Math.cos(d.angle)-v*Math.sin(d.angle),d.z+u*Math.sin(d.angle)+v*Math.cos(d.angle)],f.points)}).every(Boolean))continue;
-   if(marks.some(m=>Math.hypot(m.x-d.x,m.z-d.z)<.11))continue;
+   if(near(d))continue;   // no two scrapes within 11 cm (looked up in a grid of 11 cm cells: a course has thousands of marks)
    if(Math.hypot(d.x-anchor.x,d.z-anchor.z)<.12)continue;   // leave the teeing spot itself clean
-   marks.push(d);made++;
+   marks.push(d);made++;const k=cellKey(d.x,d.z);(grid.get(k)||grid.set(k,[]).get(k)).push(d);
   }
  }
  marks.markers=markers;return marks;

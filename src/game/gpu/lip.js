@@ -116,26 +116,53 @@ export function bunkersInBox(world,box,margin=.07){const m=box.size*margin,x0=bo
 // The build is pure in (the bunkers inside the box, the box) and three callers ask for it during one load (the drawn sand,
 // and the walkable sand twice), so the last answer is kept: about 1 s of main-thread work per repeat on a links hole.
 let lastBunkers=null;
-export function bunkerGeometry(world,box){const feats=bunkersInBox(world,box),L=lastBunkers;
- if(L&&L.x===box.x&&L.z===box.z&&L.size===box.size&&L.feats.length===feats.length&&feats.every((f,i)=>f===L.feats[i]&&f.points===L.pts[i]&&f.points.length===L.len[i]))return L.out;
- const out=buildBunkerGeometry(feats);lastBunkers={x:box.x,z:box.z,size:box.size,feats,pts:feats.map(f=>f.points),len:feats.map(f=>f.points.length),out};return out;}
+const sameJob=(L,box,feats)=>!!L&&L.x===box.x&&L.z===box.z&&L.size===box.size&&L.feats.length===feats.length&&feats.every((f,i)=>f===L.feats[i]&&f.points===L.pts[i]&&f.points.length===L.len[i]);
+const jobOf=(box,feats)=>({x:box.x,z:box.z,size:box.size,feats,pts:feats.map(f=>f.points),len:feats.map(f=>f.points.length)});
+export function bunkerGeometry(world,box){const feats=bunkersInBox(world,box);if(sameJob(lastBunkers,box,feats))return lastBunkers.out;
+ const out=buildBunkerGeometry(feats);lastBunkers={...jobOf(box,feats),out};return out;}
+// The same build in a worker, for a first load (a links hole has 1.5 s of it): the answer goes into the memo above, so
+// the callers that follow find it there. Resolves false if the worker could not run; the caller then builds here.
+let building=null;
+export const bunkersReady=(world,box)=>sameJob(lastBunkers,box,bunkersInBox(world,box));
+export function prebuildBunkers(world,box){const feats=bunkersInBox(world,box);if(sameJob(lastBunkers,box,feats))return Promise.resolve(true);if(sameJob(building,box,feats))return building.promise;
+ const job=jobOf(box,feats);job.promise=new Promise(resolve=>{let w;try{w=new Worker(new URL('./bunker-worker.js',import.meta.url),{type:'module'})}catch{resolve(false);return}
+  const end=ok=>{w.terminate();if(building===job)building=null;resolve(ok)};
+  w.onmessage=({data})=>{lastBunkers={...job,out:data};end(true)};w.onerror=()=>end(false);
+  w.postMessage(feats.map(f=>({points:f.points,innerPoints:f.innerPoints||null})));});
+ building=job;return job.promise;}
+export const buildBunkers=feats=>buildBunkerGeometry(feats);
 function buildBunkerGeometry(feats){const S=[],N=[],U=[],C=[],W=[];const B=BUNKER;
  for(const f of feats){const rings=smoothRings(f).map(r=>resample(r,B.seg));if(!rings.length)continue;
   // outer CCW, holes CW (in x/z) for the triangulator
   let [outer,...holes]=rings;if(area(outer)<0)outer=outer.slice().reverse();holes=holes.map(h=>area(h)>0?h.slice().reverse():h);
   const pts=[outer,...holes].flat();let tris;try{tris=triangulateShape(outer.map(p=>[p[0],p[1]]),holes.map(h=>h.map(p=>[p[0],p[1]])));}catch{continue}
   // refine: split any triangle edge longer than B.tri that is NOT on the ring (ring edges stay exactly the ribbon's chords)
-  const V=pts.map(p=>[p[0],p[1]]),onRing=new Set();let base=0;for(const r of [outer,...holes]){for(let i=0;i<r.length;i++)onRing.add(Math.min(base+i,base+(i+1)%r.length)+','+Math.max(base+i,base+(i+1)%r.length));base+=r.length;}
-  const mid=new Map(),M=(a,b)=>{const k=a<b?a+','+b:b+','+a;let i=mid.get(k);if(i==null){i=V.length;V.push([(V[a][0]+V[b][0])/2,(V[a][1]+V[b][1])/2]);mid.set(k,i);}return i;};
+  const V=pts.map(p=>[p[0],p[1]]),onRing=new Set(),EK=(a,b)=>a<b?a*67108864+b:b*67108864+a;let base=0;for(const r of [outer,...holes]){for(let i=0;i<r.length;i++)onRing.add(EK(base+i,base+(i+1)%r.length));base+=r.length;}
+  const mid=new Map(),M=(a,b)=>{const k=EK(a,b);let i=mid.get(k);if(i==null){i=V.length;V.push([(V[a][0]+V[b][0])/2,(V[a][1]+V[b][1])/2]);mid.set(k,i);}return i;};
   const len=(a,b)=>Math.hypot(V[a][0]-V[b][0],V[a][1]-V[b][1]);let T=tris.map(t=>t.slice());
-  for(let pass=0;pass<8;pass++){let any=false;const out=[];for(const [a,b,c] of T){const e=[[a,b],[b,c],[c,a]].map(([x,y])=>len(x,y));const k=e.indexOf(Math.max(...e));const [x,y]=[[a,b],[b,c],[c,a]][k];const z=[c,a,b][k];
-    if(e[k]>B.tri&&!onRing.has(Math.min(x,y)+','+Math.max(x,y))){const m=M(x,y);out.push([x,m,z],[m,y,z]);any=true;}else out.push([a,b,c]);}T=out;if(!any)break;}
+  for(let pass=0;pass<8;pass++){let any=false;const out=[];for(const t of T){const a=t[0],b=t[1],c=t[2],e0=len(a,b),e1=len(b,c),e2=len(c,a),k=e0>=e1&&e0>=e2?0:e1>=e2?1:2,x=k===0?a:k===1?b:c,y=k===0?b:k===1?c:a,z=k===0?c:k===1?a:b;   /* the longest edge (the first of equals) */
+    if((k===0?e0:k===1?e1:e2)>B.tri&&!onRing.has(EK(x,y))){const m=M(x,y);out.push([x,m,z],[m,y,z]);any=true;}else out.push([a,b,c]);}T=out;if(!any)break;}
   // conform: a split interior edge must also be split in its neighbour (else T-junction cracks)
-  for(let pass=0;pass<8;pass++){let any=false;const out=[];for(const t of T){let done=false;for(let k=0;k<3&&!done;k++){const x=t[k],y=t[(k+1)%3],z=t[(k+2)%3];const key=x<y?x+','+y:y+','+x;const m=mid.get(key);if(m!=null){out.push([x,m,z],[m,y,z]);done=true;any=true;}}if(!done)out.push(t);}T=out;if(!any)break;}
+  for(let pass=0;pass<8;pass++){let any=false;const out=[];for(const t of T){let done=false;for(let k=0;k<3&&!done;k++){const x=t[k],y=t[(k+1)%3],z=t[(k+2)%3];const m=mid.get(EK(x,y));if(m!=null){out.push([x,m,z],[m,y,z]);done=true;any=true;}}if(!done)out.push(t);}T=out;if(!any)break;}
   // distance from each vertex to the ring (bowl profile) + direction into the bunker, via a bucket grid of ring segments
-  const segs=[];for(const r of [outer,...holes])for(let i=0;i<r.length;i++)segs.push([r[i],r[(i+1)%r.length]]);const G=1,buck=new Map(),kb=(i,j)=>(i+1e6)*4e6+(j+1e6);
-  for(const sg of segs){const x0=Math.floor(Math.min(sg[0][0],sg[1][0])/G),x1=Math.floor(Math.max(sg[0][0],sg[1][0])/G),z0=Math.floor(Math.min(sg[0][1],sg[1][1])/G),z1=Math.floor(Math.max(sg[0][1],sg[1][1])/G);for(let i=x0;i<=x1;i++)for(let j=z0;j<=z1;j++){const k=kb(i,j);(buck.get(k)||buck.set(k,[]).get(k)).push(sg);}}
-  const R=Math.ceil(B.round/G)+1;const dist=p=>{let best=B.round+1,dx=0,dz=0;const ci=Math.floor(p[0]/G),cj=Math.floor(p[1]/G);for(let i=ci-R;i<=ci+R;i++)for(let j=cj-R;j<=cj+R;j++){const L=buck.get(kb(i,j));if(!L)continue;for(const [a,b] of L){const ex=b[0]-a[0],ez=b[1]-a[1],l2=ex*ex+ez*ez||1e-12;let t=((p[0]-a[0])*ex+(p[1]-a[1])*ez)/l2;t=t<0?0:t>1?1:t;const qx=a[0]+ex*t,qz=a[1]+ez*t,d=Math.hypot(p[0]-qx,p[1]-qz);if(d<best){best=d;dx=p[0]-qx;dz=p[1]-qz;}}}const l=Math.hypot(dx,dz)||1;return [Math.min(best,B.round),dx/l,dz/l];};
+  const segs=[];for(const r of [outer,...holes])for(let i=0;i<r.length;i++)segs.push([r[i],r[(i+1)%r.length]]);const G=1;
+  // the bucket grid is a flat array over the bunker's own bounding box (a waste area has millions of vertices to look up)
+  let gx0=Infinity,gz0=Infinity,gx1=-Infinity,gz1=-Infinity;for(const q of pts){const a=Math.floor(q[0]/G),b=Math.floor(q[1]/G);if(a<gx0)gx0=a;if(a>gx1)gx1=a;if(b<gz0)gz0=b;if(b>gz1)gz1=b;}
+  const GW=gx1-gx0+1,GH=gz1-gz0+1,cells=new Array(GW*GH);
+  for(const sg of segs){const x0=Math.floor(Math.min(sg[0][0],sg[1][0])/G),x1=Math.floor(Math.max(sg[0][0],sg[1][0])/G),z0=Math.floor(Math.min(sg[0][1],sg[1][1])/G),z1=Math.floor(Math.max(sg[0][1],sg[1][1])/G);for(let i=x0;i<=x1;i++)for(let j=z0;j<=z1;j++){const k=(i-gx0)+(j-gz0)*GW;(cells[k]||(cells[k]=[])).push(sg);}}
+  const R=Math.ceil(B.round/G)+1;
+  // near[cell] = some ring segment lies within R cells: everywhere else the vertex is simply "deep in the sand"
+  const near=new Uint8Array(GW*GH);{const row=new Uint8Array(GW*GH);for(let j=0;j<GH;j++)for(let i=0;i<GW;i++){if(!cells[i+j*GW])continue;for(let a=Math.max(0,i-R);a<=Math.min(GW-1,i+R);a++)row[a+j*GW]=1;}
+   for(let j=0;j<GH;j++)for(let i=0;i<GW;i++){if(!row[i+j*GW])continue;for(let b=Math.max(0,j-R);b<=Math.min(GH-1,j+R);b++)near[i+b*GW]=1;}}
+  // nearest ring segment: buckets are visited ring by ring outward and the search stops once no farther bucket can hold a
+  // nearer segment; of equally near segments, the one a row-by-row scan of the whole neighbourhood meets first wins
+  const dist=p=>{let best=B.round+1,dx=0,dz=0,bi=0,bj=0,bk=0,none=true;const ci=Math.floor(p[0]/G),cj=Math.floor(p[1]/G);
+   if(ci>=gx0&&ci<=gx1&&cj>=gz0&&cj<=gz1&&!near[(ci-gx0)+(cj-gz0)*GW])return [B.round,0,0];
+   for(let r=0;r<=R;r++){for(let i=ci-r;i<=ci+r;i++){if(i<gx0||i>gx1)continue;const edge=i===ci-r||i===ci+r;for(let j=cj-r;j<=cj+r;j+=edge?1:Math.max(1,2*r)){if(j<gz0||j>gz1)continue;const L=cells[(i-gx0)+(j-gz0)*GW];if(!L)continue;
+      for(let k=0;k<L.length;k++){const a=L[k][0],b=L[k][1],ex=b[0]-a[0],ez=b[1]-a[1],l2=ex*ex+ez*ez||1e-12;let t=((p[0]-a[0])*ex+(p[1]-a[1])*ez)/l2;t=t<0?0:t>1?1:t;const qx=a[0]+ex*t,qz=a[1]+ez*t,d=Math.hypot(p[0]-qx,p[1]-qz);
+       if(d<best||(d===best&&!none&&(i<bi||(i===bi&&(j<bj||(j===bj&&k<bk)))))){best=d;dx=p[0]-qx;dz=p[1]-qz;bi=i;bj=j;bk=k;none=false;}}}}
+    if(best<r*G)break;}
+   const l=Math.hypot(dx,dz)||1;return [Math.min(best,B.round),dx/l,dz/l];};
   const D=V.map((p,i)=>i<pts.length?null:dist(p));{let o=0;for(const r of [outer,...holes]){const n=r.length;for(let i=0;i<n;i++){const a=r[(i+n-1)%n],b=r[(i+1)%n];let nx=-(b[1]-a[1]),nz=b[0]-a[0];const l=Math.hypot(nx,nz)||1;D[o+i]=[0,nx/l,nz/l];}o+=n;}}
   // ring vertices: inward direction = toward the sand (use neighbour points on the ring)
   for(const [a,b,c] of T){const ab=[V[b][0]-V[a][0],V[b][1]-V[a][1]],ac=[V[c][0]-V[a][0],V[c][1]-V[a][1]];const up=ab[1]*ac[0]-ab[0]*ac[1]<0;   // same winding as the ground grid

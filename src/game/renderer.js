@@ -59,7 +59,7 @@ export class CourseRenderer {
   else this.showUnsupported('This browser does not support WebGPU.');
  }
  showUnsupported(msg){const d=document.createElement('div');d.className='engine-error';d.style.cssText='position:fixed;z-index:100;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:#e9f1dd;background:#12211d;font:15px/1.5 system-ui';
-  d.innerHTML=`<div><b>${GAME_NAME} needs WebGPU.</b><br>${String(msg).replace(/</g,'&lt;')}<br>Open this page in a current Chrome, Edge or Safari. Inside another app, use its \u201cOpen in browser\u201d option.</div>`;window.__holePosterOff?.();document.body.append(d);}
+  d.innerHTML=`<div><b>${GAME_NAME} needs WebGPU.</b><br>${String(msg).replace(/</g,'&lt;')}<br>Open this page in a current Chrome, Edge or Safari. Inside another app, use its \u201cOpen in browser\u201d option.</div>`;document.getElementById('cover')?.classList.add('off');document.body.append(d);}
  addClub(){this.clubModel=new Group();this.clubPivot=new Group();this.clubModel.add(this.clubPivot);this.scene.add(this.clubModel);this.setClub(4)}
  resize(){const{width,height}=this.container.getBoundingClientRect();if(!width||!height)return;this.camera.aspect=width/height;this.camera.updateProjectionMatrix();if(this.world&&this.cameraType==='plan')this.setCamera('plan');else if(this.overviewRings&&this.overview)this.fitOverviewBoundary(this.overviewRings)}
  disposeGroup(g){if(!g)return;g.traverse(o=>{o.geometry?.dispose();o.material?.map?.dispose?.();});g.clear();}
@@ -165,7 +165,7 @@ export class CourseRenderer {
   this.teeAxisLine=new LineSegments(new Geometry().setFromPoints(segs),new Material({kind:'unlit',color:'#ff3df2'}));this.teeAxisLine.visible=!!this.showTeeAxis;this.group.add(this.teeAxisLine);}
  // One ground for everything: inside the GPU's new-bunker box the sand is drawn as a bowl below the turf; publish its depth
  // to the CPU ground (visibleGroundHeight) and to the physics (engine.simulate) so a ball in a trap lands and rests on the sand.
- installSandFloor(){const w=this.world,g=this.terrain?.geometry,box=this.gpu?.sdfInfo?.box;if(!w||!g)return;g.userData.sandSurface=null;
+ installSandFloor(){const w=this.world,g=this.terrain?.geometry,box=this.gpu?.bunkersBusy?null:this.gpu?.sdfInfo?.box;if(!w||!g)return;g.userData.sandSurface=null;   // bunkers still in the worker: called again when they are attached
   const surf=box?sandSurfaceFn(w,box,(x,z)=>turfHeight(g,x,z)):null;g.userData.sandSurface=surf;
   w.__sand=surf?(x,z)=>{const s=surf(x,z);return s==null?0:turfHeight(g,x,z)-s;}:null;
   /* physics lands, rolls and rests on exactly the drawn ground (B-spline height map + relief + sand floor) */w.__ground=g.userData.bake?(x,z)=>visibleGroundHeight(g,x,z):null;}

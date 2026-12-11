@@ -28,3 +28,22 @@ test('the US aerial photo is only asked for, and only used, where it exists',()=
  const turf=new Uint8ClampedArray(64*64*4);for(let i=0;i<turf.length;i+=4){turf[i]=70;turf[i+1]=96;turf[i+2]=52;turf[i+3]=255;}assert.equal(aerialBlank(turf),false);
  const coast=turf.slice();for(let i=0;i<coast.length*.6;i+=4)coast[i]=coast[i+1]=coast[i+2]=0;assert.equal(aerialBlank(coast),false,'a photo that is partly sea or border is still a photo');
 });
+
+test('the bundled snapshot holds no access token, and the cache never serves a recorded one',async()=>{
+ const {SHORT_LIVED}=await import('../src/game/net-cache.js');
+ assert.ok(SHORT_LIVED.test('https://planetarycomputer.microsoft.com/api/sas/v1/token/ai4edataeuwest/esa-worldcover'));
+ assert.ok(!SHORT_LIVED.test('https://tiles.mapterhorn.com/16/1/2.webp'));
+ const dir=new URL('../public/snapshot/',import.meta.url);
+ for(const k of Object.keys(JSON.parse(fs.readFileSync(new URL('index.json',dir),'utf8'))))assert.ok(!fs.readFileSync(new URL(k,dir)).subarray(0,40).toString().includes('msft:expiry'),k+' is a recorded access token');
+});
+
+test('the fast row noise gives exactly the values of the plain noise',async()=>{
+ const {_rowNoise,_vnoise}=await import('../src/game/gpu/flora.js');const n=_rowNoise();
+ for(let j=0;j<40;j++)for(let i=0;i<400;i++){const x=-300+i*1.37+.5,z=120+j*1.37;assert.equal(n(x/15+1.3,z/15),_vnoise(x/15+1.3,z/15));}
+});
+test('tee scrapes keep 11 cm apart, found through the grid exactly as by comparing every pair',async()=>{
+ const {createTeeDivots}=await import('../src/game/tee-divots.js');
+ const tee=(id,x)=>({id,kind:'tee',closed:true,points:[[x,0],[x+12,0],[x+12,8],[x,8]],bounds:{minX:x,maxX:x+12,minZ:0,maxZ:8}});
+ const marks=createTeeDivots([tee(1,0),tee(2,40),tee(3,6)],[]);assert.ok(marks.length>20);
+ for(let a=0;a<marks.length;a++)for(let b=a+1;b<marks.length;b++)assert.ok(Math.hypot(marks[a].x-marks[b].x,marks[a].z-marks[b].z)>=.11);
+});

@@ -14,7 +14,7 @@ import {GpuTimer,GpuMemory} from './timing.js';
 import {Terrain} from './terrain.js';
 import {fastLoad} from '../fast-load.js';
 import {MatCache} from './matcache.js';
-import {LIP,lipGeometry,bunkerGeometry} from './lip.js';
+import {LIP,lipGeometry,bunkerGeometry,bunkersReady,prebuildBunkers} from './lip.js';
 // Colour grade targets from 8 Ghost of Tsushima 4K frames (dist/…/ghost-of-tsushima-lighting): mean chroma ~8, L* p5 ~7 / p50 ~32.
 import {DEFAULT_KEYS,gradeAt,wbGains,dayPos} from './grade.js';
 // Colour grade: keyframed over the time of day (gpu/grade.js); backend.gradeKeys is set by Visual debug > Grade.
@@ -290,13 +290,18 @@ export class GpuBackend{
   const lg=sv=>this.dev.createBindGroup({layout:this.lumaBGL,entries:[{binding:0,resource:sv},{binding:1,resource:this.clampSamp}]});this.lumaBG=lg(srcV(0));this.lumaBG1=taa?lg(srcV(1)):null;
   const pg=sv=>this.dev.createBindGroup({layout:this.postBGL,entries:[{binding:0,resource:sv},{binding:1,resource:this.clampSamp},{binding:2,resource:{buffer:this.postBuf}},{binding:3,resource:lv(0)},{binding:5,resource:this.lumTex.createView()},{binding:6,resource:this.volRaysF.createView()},{binding:7,resource:this.volCloudF.createView()},{binding:8,resource:this.depth.createView()},{binding:9,resource:{buffer:this.compU}}]});this.postGroup=pg(srcV(0));this.postGroup1=taa?pg(srcV(1)):null;}}
  // ------------------------------------------------------------------ world resources
+ attachBunkers(w,bx){{this.strip=null;this.bunkerRibbon=null;if(bx){const bg=bunkerGeometry(w,bx);if(bg.sand.count){const mk=(arr)=>{const b=this.dev.createBuffer({size:arr.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.dev.queue.writeBuffer(b,0,arr);return b;};
+   const es=bg.sand;this.strip={pos:mk(es.pos),nrm:mk(es.nrm),uv:mk(es.uv),col:mk(es.col),inst:mk(new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])),count:es.count};}this.bunkerRibbon=bg.ribbon;this.terrain.setBunkers(bg.sand.count?bg.sand.pos:null,this.maskBox);}else this.terrain.setBunkers(null);}
+  {const g0=lipGeometry(w,this.sdfInfo),rb=this.bunkerRibbon;const g=rb&&rb.length?(()=>{const o=new Float32Array(g0.length+rb.length);o.set(g0);o.set(rb,g0.length);return o})():g0;this.lipCount=g.length/6;if(g.length){this.lipBuf=this.dev.createBuffer({size:g.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.dev.queue.writeBuffer(this.lipBuf,0,g);}}}
  syncWorld(){const o=this.o,w=o.world;if(!w||!o.terrainBox)return;
   const box=o.terrainBox,key=[box.x,box.z,box.size,o.generation].join('|');
   const baseImg=o.terrain?.material?.map?.image;
   const baseVer=o.terrain?.material?.map?.version;if(baseImg&&(this.baseSrc!==baseImg||this.baseVer!==baseVer)){this.baseSrc=baseImg;this.baseVer=baseVer;this.base=this.imageTexture(baseImg,true,this.base);this.frameBG=null;}
-  if(this.worldKey!==key){this.worldKey=key;this.paintKinds();{this.strip=null;this.bunkerRibbon=null;const bx=this.sdfInfo?.box;if(bx){const bg=bunkerGeometry(w,bx);if(bg.sand.count){const mk=(arr)=>{const b=this.dev.createBuffer({size:arr.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.dev.queue.writeBuffer(b,0,arr);return b;};
-   const es=bg.sand;this.strip={pos:mk(es.pos),nrm:mk(es.nrm),uv:mk(es.uv),col:mk(es.col),inst:mk(new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])),count:es.count};}this.bunkerRibbon=bg.ribbon;this.terrain.setBunkers(bg.sand.count?bg.sand.pos:null,this.maskBox);}else this.terrain.setBunkers(null);}
-  {const g0=lipGeometry(w,this.sdfInfo),rb=this.bunkerRibbon;const g=rb&&rb.length?(()=>{const o=new Float32Array(g0.length+rb.length);o.set(g0);o.set(rb,g0.length);return o})():g0;this.lipCount=g.length/6;if(g.length){this.lipBuf=this.dev.createBuffer({size:g.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.dev.queue.writeBuffer(this.lipBuf,0,g);}}this.loadSatellite();this.heightDirty=true;this.frameBG=null;}
+  if(this.worldKey!==key){this.worldKey=key;this.paintKinds();const bx=this.sdfInfo?.box;
+   // Under the cover of a first load the bunkers are built in a worker and attached when they land (bunkersBusy until then).
+   if(bx&&o.bunkersOffThread&&!bunkersReady(w,bx)){this.attachBunkers(w,null);this.bunkersBusy=(this.bunkersBusy||0)+1;const t0=performance.now();prebuildBunkers(w,bx).then(ok=>{this.bunkersBusy--;globalThis.__tl?.push([Math.round(performance.now()),`bunkers: built ${ok?'in a worker':'here'} (${Math.round(performance.now()-t0)} ms)`]);if(this.worldKey===key&&o.world===w){this.attachBunkers(w,bx);this.heightDirty=true;this.frameBG=null;o.installSandFloor?.();}});}
+   else this.attachBunkers(w,bx);
+   this.loadSatellite();this.heightDirty=true;this.frameBG=null;}
   const groundCount=this.groundMeshes().length;if(groundCount!==this.groundCount){this.groundCount=groundCount;this.heightDirty=true;}
  }
  groundMeshes(){const out=[];this.o.group?.traverse(m=>{if(m.isMesh&&m.material?.kind==='ground'&&m.geometry?.attributes?.position)out.push(m)});return out;}
@@ -313,7 +318,9 @@ export class GpuBackend{
   const t=this.dev.createTexture({size:[N,N],format:'r8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});this.dev.queue.writeTexture({texture:t},r,{bytesPerRow:N},[N,N]);this.kind=t;this.frameBG=null;this.upgradeKinds(r,N,box,sc,t);}
  // rough -> native fescue (kind 8): ~1 s of CPU (fescue field + two distance transforms), so it comes from the derived cache when
  // it can. Frames before it lands draw plain rough; then the kind texture is rewritten and the mask-dependent maps rebuild.
- async upgradeKinds(r,N,box,sc,t){const w=this.o.world,wk=this.worldKey,P=GpuBackend.prototype;
+ // kindsBusy: the fescue pass is still to land (the cover over a first load waits for it, so the rough never changes colour in view)
+ async upgradeKinds(...a){this.kindsBusy=(this.kindsBusy||0)+1;try{await this.upgradeKindsNow(...a)}finally{this.kindsBusy--}}
+ async upgradeKindsNow(r,N,box,sc,t){const w=this.o.world,wk=this.worldKey,P=GpuBackend.prototype;
   const feat=JSON.stringify(w.features.filter(f=>f.closed).map(f=>[f.kind,f.points,f.innerPoints||0]));
   const key='fescue:'+await fastLoad.hash([P.paintKinds,P.fescueKinds,fescueField,edt,JSON.stringify(KIND),box.x,box.z,box.size,N,this.floraLocale(),feat].join('|'));
   const hit=await fastLoad.getDerived(key);if(wk!==this.worldKey||this.kind!==t)return;
